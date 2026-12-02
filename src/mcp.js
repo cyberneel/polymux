@@ -13,7 +13,7 @@ import { config } from './config.js';
 import { buildGraph, buildThread, isSessionId, findTranscriptFile } from './graph.js';
 import { listHistory, isExcludedProjectDir, isHeadless, transcriptMeta } from './history.js';
 import { summarize } from './handoff.js';
-import { addNote, pendingCounts, countNotes, readPending, readPendingMany, consumeNotesSeed, consumeNotesSeedMany } from './notes.js';
+import { addNote, pendingCounts, countNotes, readPending, readPendingMany, consumeNotesSeed, consumeNotesSeedMany, markRead } from './notes.js';
 import { sendText, listSessions, capturePane, answerPrompt, relayText, openMenu, waitState } from './tmux.js';
 import { startOrQueue, queued } from './slots.js';
 import { PROVIDER_KINDS, DEFAULT_KIND, getProvider, providerAvailable } from './providers/index.js';
@@ -495,18 +495,20 @@ export function createMcpServer({ sessionControl = false, caller = '' } = {}) {
 
   server.registerTool('pending_notes', {
     title: "Read a Deep Session's undelivered notes",
-    description: "The notes saved to a Deep Session (save_session_summary) that it hasn't received yet — they're delivered when the user resumes it, or right away with apply_notes. Returns JSON [{ id, savedAt, from, text }], newest first; [] means none pending. `from` is the name (as in list_sessions) of the Deep Session that wrote the note, '' when it came from outside one.",
+    description: "The notes saved to a Deep Session (save_session_summary) that it hasn't received yet — they're delivered when the user resumes it, or right away with apply_notes. Leave out session_id for your own session's notes; reading your own marks them delivered, so they aren't typed in again on resume. Returns JSON [{ id, savedAt, from, text }], newest first; [] means none pending. `from` is the name (as in list_sessions) of the Deep Session that wrote the note, '' when it came from outside one.",
     inputSchema: {
-      session_id: z.string().describe("A Claude session id, the Deep Session's name (from list_sessions), or its title."),
+      session_id: z.string().optional().describe("A Claude session id, the Deep Session's name (from list_sessions), or its title. Leave it out for your own session."),
     },
   }, async ({ session_id }) => {
-    const val = String(session_id || '').trim();
+    const val = String(session_id || caller).trim();
+    if (!val) return text('Pass session_id: this chat is not a Polymux session.');
     const sessions = await liveSessions();
     const s = sessions.find((x) => x.name === val || x.liveSessionId === val || x.resumedFrom === val)
       || (isSessionId(val) ? null : pickByTitle(sessions, (x) => x.title, val));
     const id = s ? null : await resolveTranscriptId(val);
-    if (!s && !id) return text(`No Deep Session matches "${session_id}". Live now: ${liveHint(sessions)}.`);
+    if (!s && !id) return text(`No Deep Session matches "${val}". Live now: ${liveHint(sessions)}.`);
     const notes = s ? await readPendingMany([s.liveSessionId, s.resumedFrom]) : await readPending(id);
+    if (s && s.name === caller) await markRead(notes).catch(() => {}); // the session has them now
     return text(redact(JSON.stringify(notes.map(({ id, savedAt, from, text: t }) => ({ id, savedAt, from, text: t })), null, 2)));
   });
 

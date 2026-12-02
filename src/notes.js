@@ -149,6 +149,9 @@ export async function markDelivered(files) {
   return out;
 }
 
+// The session read these notes itself (pending_notes): mark them delivered so a resume doesn't type them in again.
+export const markRead = async (notes) => markDelivered(notes.map((n) => pendingNoteFile(n.sessionId, n.id)));
+
 // Build a one-line seed instruction pointing Claude at the delivered note files.
 export function notesSeedFrom(files) {
   if (!files.length) return null;
