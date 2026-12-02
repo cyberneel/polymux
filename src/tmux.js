@@ -192,6 +192,20 @@ async function rawMode(name) {
   return !out || /(^|\s)-icanon\b/.test(out);
 }
 
+// The CLI's prompt row (its last ❯ line) shows the start of `text`, i.e. it has read the keys.
+export function onPrompt(pane, text) {
+  const row = String(pane || '').split('\n').findLast((l) => /^\s*❯/.test(l)) || '';
+  return row.includes(String(text).slice(0, 30));
+}
+
+// Poll the visible pane until `test(pane)` holds; false after `ms`.
+async function waitPane(name, test, ms) {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(300)) {
+    if (test(await tmux(['capture-pane', '-p', '-t', name]).catch(() => ''))) return true;
+  }
+  return false;
+}
+
 // Until the screen shows `re`, press Enter again (an Enter on an empty prompt does nothing),
 // but never into a menu, where Enter picks the highlighted option.
 async function confirmSubmit(name, re, tries = 5) {
@@ -228,9 +242,21 @@ async function scheduleBoot(name, { rename, seed, provider }) {
       // pasteSubmit, not send-keys+Enter: an Enter inside the typing burst became a newline,
       // so the seed landed on the same prompt and the whole brief was submitted as the title.
       // And the seed waits for the rename to show: a newline'd Enter is retried, not built on.
+      // A CLI still booting (Claude 2.1.334's "/rc connecting…") buffers keys without drawing
+      // them, and the line plus its Enter(s) then arrive as one burst the CLI reads as a paste:
+      // the Enter was dropped and the brief joined the `/rename` line again (2026-12-01/02).
+      // So Enter only once the line is drawn, and clear an unsent one before seeding.
       if (rename) {
-        await pasteSubmit(name, `/rename ${rename}`);
-        await confirmSubmit(name, /Session renamed to/);
+        const line = `/rename ${rename}`;
+        await leaveCopyMode(name);
+        await tmux(['send-keys', '-l', '-t', name, line]).catch(() => {});
+        if (await waitPane(name, (p) => onPrompt(p, line), 20000)) {
+          await tmux(['send-keys', '-t', name, 'Enter']).catch(() => {});
+          await confirmSubmit(name, /Session renamed to/);
+        }
+        if (!(await waitPane(name, (p) => /Session renamed to/.test(p), 1000))) {
+          await tmux(['send-keys', '-t', name, 'C-u']).catch(() => {});
+        }
       }
       if (seed) {
         // seed may be a Promise (a handoff summary still building in the background) —
