@@ -70,7 +70,8 @@ test('route: per-session token, key from ~/.publik/key, folded body', async () =
 
 test('Use Publik models: the gate from the browser, then the install key wins; Change = Use my own key; the start-up gate has no Cancel', async () => {
   const app = Fastify();
-  registerPublikRoute(app);
+  let otherAi = false;
+  registerPublikRoute(app, { otherAi: async () => otherAi });
   const get = async () => (await app.inject({ url: '/api/publik' })).json();
   const post = async (path, body) => (await app.inject({ method: 'POST', url: `/api/publik/${path}`, payload: body || {} })).json();
   const waitFor = async (pred) => {
@@ -119,16 +120,26 @@ test('Use Publik models: the gate from the browser, then the install key wins; C
     await waitFor((x) => x.state === 'connected');
     assert.equal(JSON.parse(readFileSync(cred, 'utf8')).choice, 'publik');
 
-    // The start-up gate: on unless POLYMUX_PUBLIK=off, and Cancel doesn't get past it.
-    assert.equal(required(), true);
+    // The start-up gate: on unless POLYMUX_PUBLIK=off or another AI is signed in, and Cancel doesn't get past it.
+    assert.equal(await required(), true);
     process.env.POLYMUX_PUBLIK = 'off';
-    assert.equal(required(), false);
+    assert.equal(await required(), false);
     delete process.env.POLYMUX_PUBLIK;
+    otherAi = true;
+    assert.equal(await required(), false);
+    otherAi = false;
     claimed = false;
     runGate(true);
     st = await waitFor((x) => x.screen?.id === 'sign_in');
     assert.equal(st.required, true);
     assert.equal((await post('cancel')).state, 'gate');
+    // An AI signed in while the gate is up: it no longer blocks, and Cancel gets past it.
+    otherAi = true;
+    assert.equal((await get()).required, false);
+    assert.notEqual((await post('cancel')).state, 'gate');
+    otherAi = false;
+    runGate(true);
+    await waitFor((x) => x.screen?.id === 'sign_in');
     claimed = true;
     await waitFor((x) => x.state === 'connected');
   } finally { mock.restoreAll(); }

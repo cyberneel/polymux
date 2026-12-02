@@ -72,7 +72,7 @@ async function enrichedSessions() {
 import { getBurn } from './burn.js';
 import { startUpdateChecks, updateBehind, ROOT } from './update.js';
 import { listRemoteSessions } from './remote.js';
-import { availableProviders } from './providers/index.js';
+import { availableProviders, providerAvailable } from './providers/index.js';
 import { registerAgyMcp, registerAgyHooks } from './providers/agy.js';
 import { getUsage } from './usage.js';
 import { registerPublikRoute, getWallet, runGate, required as publikRequired } from './publik-deck.js';
@@ -200,8 +200,15 @@ app.setNotFoundHandler(async (req, reply) => {
 
 // Liveness for the hosted rollout health poll (public — 200 = the server is serving).
 app.get('/healthz', async () => ({ ok: true }));
-// Publik sessions' Anthropic API calls (see publik-deck.js).
-registerPublikRoute(app);
+// Publik sessions' Anthropic API calls (see publik-deck.js). Its start-up gate doesn't block when
+// another AI is signed in here: an installed Claude, Codex or agy with a login (as the picker sees it).
+// ponytail: login files only; an API key exported in the deck's environment doesn't count yet.
+registerPublikRoute(app, {
+  otherAi: async () => {
+    for (const k of ['claude', 'codex', 'agy']) if (await signin(k) && await providerAvailable(k)) return true;
+    return false;
+  },
+});
 // claude/codex/agy turn start/end hooks (see turn-telemetry.js). The key is baked into each
 // CLI's hook command; the body is read for ids only, never kept.
 app.post('/api/turn-hook', async (req, reply) => {
@@ -911,9 +918,10 @@ app.log.info(`Polymux listening on ${address} (roots: ${config.roots.join(', ')}
 await initServer().catch(() => {});
 
 // Sign in with publik: Publik's gate runs at each start, before the deck (the browser shows it), and
-// counts usage (off with DO_NOT_TRACK=1 or PUBLIK_TELEMETRY=off). POLYMUX_PUBLIK=off skips it unless
-// someone picked "Use Publik models"; then nobody else contacts Publik.
-if (publikRequired() || readCredential()?.choice) runGate(publikRequired());
+// counts usage (off with DO_NOT_TRACK=1 or PUBLIK_TELEMETRY=off). Another AI signed in here, or
+// POLYMUX_PUBLIK=off, skips it unless someone picked "Use Publik models"; then nobody else contacts Publik.
+const publikAtStart = await publikRequired();
+if (publikAtStart || readCredential()?.choice) runGate(publikAtStart);
 
 // Register the read-only Polymux MCP with agy (persistent, idempotent) so agy
 // sessions get the same handoff-aware toolset as Claude/Codex. Best-effort.

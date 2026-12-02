@@ -4,8 +4,9 @@
 //
 // Sign in with publik: Publik's gate (publik.js, Publik's module) runs here in the server at each
 // start, and the browser shows its screens before the deck (no Cancel). It provisions this install's
-// own key, so "Use Publik models" needs nothing pasted. POLYMUX_PUBLIK=off skips the start-up gate
-// (self-hosters); then nothing contacts Publik until someone picks "Use Publik models".
+// own key, so "Use Publik models" needs nothing pasted. It only runs when no other AI is signed in
+// here; POLYMUX_PUBLIK=off skips it always. Skipped, nothing contacts Publik until someone picks
+// "Use Publik models".
 import { readFile } from 'node:fs/promises';
 import { setImmediate as tick } from 'node:timers/promises';
 import { join } from 'node:path';
@@ -34,8 +35,12 @@ const readKey = async () => {
 export const connected = async () => !!(await readKey());
 // This build can offer "Use Publik models" (it carries an app token).
 export const offered = () => appToken().startsWith('pat_');
-// The start-up gate: on unless POLYMUX_PUBLIK=off (or 0/false).
-export const required = () => offered() && !/^(off|0|false)$/i.test((process.env.POLYMUX_PUBLIK || '').trim());
+// Is another AI (Claude, Codex or agy) signed in here? The server sets the check (registerPublikRoute).
+let otherAi = async () => false;
+// The start-up gate: on unless POLYMUX_PUBLIK=off (or 0/false) or another AI is signed in. With
+// another AI, Polymux works without Publik, so it never blocks; "Use Publik models" stays on offer.
+// Asked again while the gate is up, so an AI connected meanwhile lets the deck through on reload.
+export const required = async () => offered() && !/^(off|0|false)$/i.test((process.env.POLYMUX_PUBLIK || '').trim()) && !(await otherAi());
 
 // The gate, driven from the browser: show() parks the screen until /api/publik/action presses a
 // button. One gate at a time; a cancelled gate's later screens never resolve, so it just stops.
@@ -57,7 +62,7 @@ export function runGate(atStart = false) {
   return g.done;
 }
 export async function publikState() {
-  if (gate) return { state: 'gate', screen: gate.screen, required: gate.required };
+  if (gate) return { state: 'gate', screen: gate.screen, required: gate.required && await required() };
   return { state: (await readKey()) ? 'connected' : offered() ? 'offer' : 'off' };
 }
 
@@ -97,7 +102,8 @@ export function fold(b) {
 // ponytail: no per-session spend. Publik puts x-publik-charge-micros only on non-streamed replies
 // (a stream gets x-publik-reserved-micros, a hold), and Claude Code always streams. Sum that header
 // per session once Publik sends the charge for streams too; until then the wallet is the truth.
-export function registerPublikRoute(app) {
+export function registerPublikRoute(app, opts = {}) {
+  if (opts.otherAi) otherAi = opts.otherAi;
   const err = (reply, code, type, message) => reply.code(code).send({ type: 'error', error: { type, message } });
   // The "Use Publik models" dialog (under /api, so behind Polymux's login).
   app.get('/api/publik', publikState);
@@ -122,7 +128,7 @@ export function registerPublikRoute(app) {
     return { ...(await publikState()), open_url: g.openUrl };
   });
   app.post('/api/publik/cancel', async () => {
-    if (gate?.required) return publikState(); // the start-up gate has no way past it
+    if (gate?.required && await required()) return publikState(); // the start-up gate has no way past it
     if (gate?.prior) setChoice(gate.prior);
     gate = null;
     return publikState();
