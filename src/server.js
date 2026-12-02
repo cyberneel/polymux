@@ -459,6 +459,16 @@ app.post('/api/sessions/:name/back', async (req, reply) => {
 app.get('/api/auto-continue', async () => autoPrefs());
 app.post('/api/auto-continue', async (req) => setAutoPrefs(req.body || {}));
 
+// The look, Bold (default) or Soft (FridayOS theme pack): kept here so it follows the user across devices.
+const LOOK_FILE = join(homedir(), '.claude', 'cc-deck', 'look');
+const readLook = () => readFile(LOOK_FILE, 'utf8').then((t) => (t.trim() === 'soft' ? 'soft' : 'bold'), () => 'bold');
+app.post('/api/look', async (req) => {
+  const look = req.body?.look === 'soft' ? 'soft' : 'bold';
+  await mkdir(dirname(LOOK_FILE), { recursive: true });
+  await writeFile(LOOK_FILE, look);
+  return { look };
+});
+
 // Inject any pending external notes into a RUNNING session (live), then consume.
 app.post('/api/sessions/:name/apply-notes', async (req, reply) => {
   try {
@@ -841,7 +851,7 @@ app.post('/api/fs', async (req, reply) => {
 });
 
 app.get('/api/config', async () => {
-  return { roots: config.roots, launchCommand: config.launchCommand, home: process.env.HOME || '', providers: await Promise.all((await availableProviders()).map(async (p) => ({ ...p, signin: await signin(p.kind) }))), account_url: config.accountUrl };
+  return { look: await readLook(), roots: config.roots, launchCommand: config.launchCommand, home: process.env.HOME || '', providers: await Promise.all((await availableProviders()).map(async (p) => ({ ...p, signin: await signin(p.kind) }))), account_url: config.accountUrl };
 });
 
 // Build version = the client bundle's mtime. The UI polls this and offers a

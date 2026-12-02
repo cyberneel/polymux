@@ -20,18 +20,26 @@ document.head.appendChild(styleEl);
 
 const app = document.getElementById('app');
 // Inside the FridayOS hub: the hub passes on Friday's look (LookMsg v1, friday design 4.4). Its mode holds for this
-// page only (the saved pick stays); its colours apply when the user has their own palette, its font always.
-// Only the parent counts; frame-ancestors decides who that can be. ponytail: radius and density not mapped yet.
+// page only (the saved pick stays); its colours apply when the user has their own palette, over either look.
+// Radius, font and density stay Polymux's own (Bold or Soft). Only the parent counts; frame-ancestors decides who.
 if (parent !== window) addEventListener('message', (e) => {
   const d = e.data, c = d && d.colors, el = document.documentElement, S = el.style;
   if (e.source !== parent || !d || d.hub !== 'look' || d.v !== 1 || (d.mode !== 'light' && d.mode !== 'dark')) return;
   const M = { bg: '--bg', surface: '--surface', text: '--fg', muted: '--muted', border: '--hair', accent: '--accent' };
   el.dataset.theme = d.mode;
-  Object.values(M).concat('--sans', '--look-accent').forEach((v) => S.removeProperty(v));
+  Object.values(M).concat('--look-accent').forEach((v) => S.removeProperty(v));
   if (c && Object.keys(M).every((k) => /^#[0-9a-f]{6}$/i.test(c[k]))) for (const k in M) S.setProperty(M[k], c[k]);
-  if (S.getPropertyValue('--accent')) S.setProperty('--look-accent', c.accent); // the black top bar too
-  if (typeof d.font === 'string' && /^[\w\s",.-]{1,200}$/.test(d.font)) S.setProperty('--sans', d.font);
+  if (S.getPropertyValue('--accent')) S.setProperty('--look-accent', c.accent); // Bold's black top bar too
 });
+// Bold or Soft (FridayOS theme pack): the server keeps the pick so it follows the user across devices, and
+// ccdeck.look mirrors it for the page heads, which set data-look before paint.
+// ponytail: only the dashboard syncs from the server; a terminal page opened first on a new device shows
+// that device's last look until the dashboard loads once.
+function applyLook(look) {
+  const el = document.documentElement;
+  if (look === 'soft') el.dataset.look = 'soft'; else delete el.dataset.look;
+  localStorage.setItem('ccdeck.look', look === 'soft' ? 'soft' : 'bold');
+}
 let view = localStorage.getItem('ccdeck.view') || 'grid'; // grid | list | group
 let tab = localStorage.getItem('ccdeck.tab') || 'active'; // active | history | usage
 let query = '';
@@ -254,6 +262,7 @@ function render() {
       <button id="snapshot-btn" class="icon" title="Snapshot Deep Sessions (restore after a reboot)">Snapshot<span class="snap-age" id="snap-age"></span></button>
       <button id="storage-btn" class="icon" title="Storage &amp; cleanup">Storage</button>
       <button id="theme-btn" class="icon" title="Switch light or dark mode" aria-label="Switch light or dark mode"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg></button>
+      <button id="look-btn" class="icon" title="Switch between the Bold and Soft look">Look</button>
       <button id="help-btn" class="icon help-btn">Help</button>
       <button id="reload-btn" class="icon" title="Reload app">Reload</button>
       ${cfg.account_url ? `<a id="account-link" class="icon" href="${esc(cfg.account_url)}" target="_blank" rel="noopener" title="Account">Account</a>` : ''}
@@ -261,6 +270,7 @@ function render() {
       <button id="opts-btn" class="icon opts-btn" title="More options" aria-haspopup="true" aria-expanded="false">More</button>
       <div class="opts-menu" id="opts-menu">
         <button data-target="theme-btn">Light or dark mode</button>
+        <button data-target="look-btn">Bold or Soft look</button>
         <button data-target="help-btn">Help</button>
         <button data-target="snapshot-btn">Snapshot Deep Sessions</button>
         <button data-target="storage-btn">Storage &amp; cleanup</button>
@@ -359,6 +369,12 @@ function render() {
     const dark = el.dataset.theme ? el.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
     el.dataset.theme = dark ? 'light' : 'dark';
     localStorage.setItem('ccdeck.theme', el.dataset.theme);
+  });
+  document.getElementById('look-btn').addEventListener('click', () => {
+    const look = document.documentElement.dataset.look === 'soft' ? 'bold' : 'soft';
+    applyLook(look);
+    api('/api/look', { method: 'POST', body: JSON.stringify({ look }) })
+      .catch((err) => toast("Couldn't save the look for your other devices: " + err.message, { kind: 'error' }));
   });
   document.getElementById('reload-btn').addEventListener('click', () => applyUpdate(pendingWorker));
   // Mobile "⋯" options menu: its items just trigger the (mobile-hidden) top-bar
@@ -958,6 +974,7 @@ function openNewModal() {
 const signedIn = gateAtStart(api); // Sign in with publik, over the deck, while the server's start-up gate is up
 (async () => {
   try { cfg = await api('/api/config'); } catch { /* defaults */ }
+  if (cfg.look) applyLook(cfg.look);
   render(); // Active shows a skeleton until the first refresh lands
   loadSteps(() => { if (!sessionsLoaded && tab === 'active') renderBody(); });
   refreshHistory(); // populate the "Past sessions" stat + history tab data

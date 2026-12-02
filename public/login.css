@@ -1,23 +1,32 @@
-/* FridayOS theme (friday/docs/ux-audit/theme.md): black and white, square, no shadows. */
+/* FridayOS theme (friday/docs/ux-audit/theme.md): black and white, square, no shadows (Bold); Soft as in styles.css. */
 :root {
   --bg: #fff; --fg: #000; --muted: #5c5c5c; --line: #000; --hair: #e0e0e0; --red: #a8071a;
+  --sans: 'Schibsted Grotesk', system-ui, -apple-system, sans-serif; --r-sm: 0; --r: 0;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) { --bg: #000; --fg: #fff; --muted: #a3a3a3; --line: #5c5c5c; --hair: #262626; --red: #f04a5e; color-scheme: dark; }
 }
 :root[data-theme="dark"] { --bg: #000; --fg: #fff; --muted: #a3a3a3; --line: #5c5c5c; --hair: #262626; --red: #f04a5e; color-scheme: dark; }
+:root[data-look="soft"] {
+  --bg: #fff; --fg: #1d2330; --muted: #596273; --line: #c4c9d4; --hair: #e2e5ec; --red: #b4364a;
+  --sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; --r-sm: 5px; --r: 8px;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-look="soft"]:not([data-theme="light"]) { --bg: #14161b; --fg: #e9ebf1; --muted: #a3aab8; --line: #4a505c; --hair: #2b2f38; --red: #f0899a; }
+}
+:root[data-look="soft"][data-theme="dark"] { --bg: #14161b; --fg: #e9ebf1; --muted: #a3aab8; --line: #4a505c; --hair: #2b2f38; --red: #f0899a; }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
 body {
   background: var(--bg);
   color: var(--fg);
-  font-family: 'Schibsted Grotesk', system-ui, -apple-system, sans-serif;
+  font-family: var(--sans);
   display: flex; align-items: center; justify-content: center;
 }
 .login {
   background: var(--bg);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line); border-radius: var(--r);
   padding: 32px;
   width: min(360px, calc(100vw - 32px));
   display: flex; flex-direction: column; gap: 14px;
@@ -27,16 +36,16 @@ body {
 .sub { margin: 0 0 6px; color: var(--muted); font-size: 14px; }
 input {
   background: var(--bg); border: 1px solid var(--line); color: var(--fg);
-  border-radius: 0; padding: 12px 14px; font-size: 16px; width: 100%; font-family: inherit;
+  border-radius: var(--r-sm); padding: 12px 14px; font-size: 16px; width: 100%; font-family: inherit;
 }
 :focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
 .primary {
   text-align: center; text-decoration: none;
   background: var(--fg); border: 1px solid var(--fg); color: var(--bg); font-weight: 500;
-  border-radius: 0; padding: 12px; font-size: 16px; cursor: pointer; font-family: inherit;
+  border-radius: var(--r-sm); padding: 12px; font-size: 16px; cursor: pointer; font-family: inherit;
 }
 .primary:hover { background: color-mix(in srgb, var(--fg) 82%, var(--bg)); }
-button.secondary { background: var(--bg); border: 1px solid var(--line); color: var(--fg); border-radius: 0; padding: 12px; font-size: 16px; cursor: pointer; font-family: inherit; }
+button.secondary { background: var(--bg); border: 1px solid var(--line); color: var(--fg); border-radius: var(--r-sm); padding: 12px; font-size: 16px; cursor: pointer; font-family: inherit; }
 .error { color: var(--red); font-size: 14px; min-height: 16px; text-align: center; }
 .sso { color: var(--fg); font-size: 14px; text-align: center; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; border-top: 1px solid var(--hair); padding-top: 14px; }
 .sso:hover { text-decoration-thickness: 2px; }
