@@ -8,15 +8,16 @@ import { claude } from './claude.js';
 import { codex } from './codex.js';
 import { agy } from './agy.js';
 import { publik } from './publik.js';
-import { shell } from './shell.js';
+import { shell, nvim } from './shell.js';
 
-const PROVIDERS = { claude, codex, agy, publik, shell };
+const PROVIDERS = { claude, codex, agy, publik, shell, nvim };
 
 // Default to Claude so sessions created before `kind` existed keep working.
 export const DEFAULT_KIND = 'claude';
-// The AI CLIs. `shell` (a plain shell) is a kind but not an engine: kept out of the picker's engine
-// list, swaps and Friday's create_session.
-export const PROVIDER_KINDS = Object.keys(PROVIDERS).filter((k) => k !== 'shell');
+// Plain kinds (Shell, Neovim) run no AI: not engines, so they stay out of the picker's engine list,
+// swaps, Friday's create_session and liveSessions, and don't count toward the session cap.
+export const isPlain = (kind) => !!PROVIDERS[kind]?.plain;
+export const PROVIDER_KINDS = Object.keys(PROVIDERS).filter((k) => !isPlain(k));
 export function getProvider(kind) { return PROVIDERS[kind] || PROVIDERS[DEFAULT_KIND]; }
 export function providerList() { return PROVIDER_KINDS.map((k) => ({ kind: k, label: PROVIDERS[k].label })); }
 // Sessions that run the Claude Code CLI itself (Publik is Claude Code on another API): `claude

@@ -16,7 +16,7 @@ import { summarize } from './handoff.js';
 import { addNote, pendingCounts, countNotes, readPending, readPendingMany, consumeNotesSeed, consumeNotesSeedMany, markRead } from './notes.js';
 import { sendText, listSessions, capturePane, answerPrompt, relayText, openMenu, waitState } from './tmux.js';
 import { startOrQueue, queued } from './slots.js';
-import { PROVIDER_KINDS, DEFAULT_KIND, getProvider, providerAvailable } from './providers/index.js';
+import { PROVIDER_KINDS, DEFAULT_KIND, getProvider, providerAvailable, isPlain } from './providers/index.js';
 import { attachAgents, deckStatus } from './agents.js';
 import { switching } from './swap.js';
 import { listTabs, claimTab, releaseTab } from './browser.js';
@@ -37,7 +37,7 @@ const FULL = (place) => `this deck is already running its limit of ${config.maxS
 async function liveSessions() {
   const sessions = await listSessions().catch(() => []);
   try { await attachAgents(sessions); } catch { /* */ }
-  return sessions.filter((s) => s.kind !== 'shell'); // the user's own shells: no agent types into one
+  return sessions.filter((s) => !isPlain(s.kind)); // the user's own shells and editors: no agent types into one
 }
 // Unique title match in `arr`, or null if zero / more than one.
 function pickByTitle(arr, getTitle, q) {

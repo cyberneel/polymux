@@ -52,7 +52,7 @@ document.body.innerHTML = `
       <button id="sb-new" class="sb-new">New Deep Session</button>
       <button id="sb-resume" class="sb-new sb-resume">Resume a Deep Session</button>
       <div id="sb-list" tabindex="0" role="region" aria-label="Deep Sessions"></div>
-      <div class="sb-foot faint">Alt+\` to cycle, Alt+1–9 to jump${isMobile ? '' : '. Drag one onto the terminal to split it'}</div>
+      <div class="sb-foot faint">Alt+\` to cycle, Alt+1–9 to jump${isMobile ? '' : '. Drag one onto the terminal to split it, Alt+arrows to move between splits'}</div>
     </aside>
     <div id="sb-backdrop"></div>
     <main id="main">
@@ -397,6 +397,25 @@ function renderLayout() {
     panes.get(currentSession)?.term.focus();
   });
   renderConn();
+}
+
+// Alt+arrows: the split pane on that side of the focused one, nearest by edge gap plus how far
+// off-line it sits. Null when there is none, so the key goes on to the terminal as usual.
+function paneToward(e) {
+  if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !/^Arrow(Left|Right|Up|Down)$/.test(e.key)) return null;
+  const els = [...layEl.querySelectorAll('.leaf')];
+  const cur = els.find((el) => el.dataset.name === currentSession)?.getBoundingClientRect();
+  if (!cur) return null;
+  const mid = (a, b) => (a + b) / 2, across = e.key === 'ArrowLeft' || e.key === 'ArrowRight';
+  let best = null, bestD = Infinity;
+  for (const el of els) {
+    const r = el.getBoundingClientRect();
+    const gap = { ArrowLeft: cur.left - r.right, ArrowRight: r.left - cur.right, ArrowUp: cur.top - r.bottom, ArrowDown: r.top - cur.bottom }[e.key];
+    if (gap < -1) continue; // not on that side (the focused pane itself included)
+    const d = gap + (across ? Math.abs(mid(r.top, r.bottom) - mid(cur.top, cur.bottom)) : Math.abs(mid(r.left, r.right) - mid(cur.left, cur.right)));
+    if (d < bestD) { bestD = d; best = el.dataset.name; }
+  }
+  return best;
 }
 
 function updateLeafHeads() {
@@ -1007,7 +1026,7 @@ function sidebarItemHtml(s, i) {
   const num = i < 9 ? `<span class="sb-num">${i + 1}</span>` : '';
   const dirLine = s.remote ? `${esc(s.host)}: ${esc(baseName(s.dir))}` : esc(baseName(s.dir));
   // Badge non-Claude CLIs (e.g. codex) so it's clear which tool a session runs.
-  const cliTag = (s.kind && s.kind !== 'claude') ? `<span class="sb-cli" title="${s.kind === 'shell' ? 'A plain shell, no AI' : `${esc(s.kind)} CLI`}">${esc(s.kind)}</span>` : '';
+  const cliTag = (s.kind && s.kind !== 'claude') ? `<span class="sb-cli" title="${{ shell: 'A plain shell, no AI', nvim: 'Neovim, no AI' }[s.kind] || `${esc(s.kind)} CLI`}">${esc(s.kind)}</span>` : '';
   // Deep Sessions Friday started or reports to show Wisp in the status dot's place, in the
   // dot's color; clicking it lists those Friday threads.
   const label = s.fridayThreads?.length ? 'Reports to Friday' : 'Started by Friday';
@@ -1180,6 +1199,8 @@ function commitSwitcher() {
 }
 
 window.addEventListener('keydown', (e) => {
+  const toward = !switching && paneToward(e);
+  if (toward) { e.preventDefault(); e.stopPropagation(); switchTo(toward); return; } // not to the terminal or browser Back
   if (e.altKey && e.code === 'Backquote') { e.preventDefault(); cycle('Alt', e.shiftKey); return; }
   if (e.ctrlKey && e.key === 'Tab') { e.preventDefault(); cycle('Control', e.shiftKey); return; }
   if (switching && /^Arrow(Left|Right|Up|Down)$/.test(e.key)) {

@@ -4,6 +4,17 @@
 export const shell = {
   kind: 'shell',
   label: 'Shell',
+  plain: true, // no AI: see isPlain
   command: () => process.env.SHELL || '/bin/sh', // what tmux runs in the pane; checked by providerAvailable
+  launchArgs: () => '',
+};
+
+// Neovim in the folder, typed into a plain shell like the CLIs are, so :q leaves you in that shell.
+// It runs as you on this host, so it has your ~/.config/nvim, plugins and saved sessions.
+export const nvim = {
+  kind: 'nvim',
+  label: 'Neovim',
+  plain: true,
+  command: () => 'nvim',
   launchArgs: () => '',
 };

@@ -10,7 +10,7 @@ import { config } from './config.js';
 import { listSessions, killSession, createSession, newSessionName } from './tmux.js';
 import { getAgents, matchAgents } from './agents.js';
 import { findTranscriptFile } from './graph.js';
-import { runsClaude } from './providers/index.js';
+import { runsClaude, isPlain } from './providers/index.js';
 
 const FILE = process.env.POLYMUX_QUEUE_FILE || join(homedir(), '.claude', 'cc-deck', 'queue.json');
 const MAX_QUEUE = 10;
@@ -109,7 +109,7 @@ export async function ensureSlot() {
   const max = config.maxSessions;
   if (!max) return;
   const sessions = await observe();
-  while (sessions.filter((s) => s.kind !== 'shell').length >= max) { // shells don't count
+  while (sessions.filter((s) => !isPlain(s.kind)).length >= max) { // shells and Neovim don't count
     const s = pickEvictable(sessions, idleSince, Date.now());
     if (!s) {
       const e = new Error(`This deck runs up to ${max} Deep Session${max === 1 ? '' : 's'} at once and ${max === 1 ? 'it is' : `all ${max} are`} in use. Close one to start another.`);

@@ -11,11 +11,15 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 export function openNewModal({ api, cfg = {}, onCreated }) {
   let currentPath = (cfg.roots && cfg.roots[0]) || cfg.home || '/';
   const providers = (cfg.providers && cfg.providers.length) ? cfg.providers : [{ kind: 'claude', label: 'Claude' }];
-  // The CLI picker lists the connected engines, then Shell (a plain shell on this host, no AI);
-  // the line under it says which login that CLI will use (logins are managed on the account page).
-  const SHELL = { kind: 'shell', label: 'Shell (no AI)' };
+  // The CLI picker lists the connected engines, then the plain kinds (Shell and Neovim on this host,
+  // no AI); the line under it says which login that CLI will use (logins are managed on the account page).
+  const PLAIN = [
+    { kind: 'shell', label: 'Shell (no AI)', line: 'A plain shell in this folder, for quick manual work. No AI runs in it.', btn: 'Open shell' },
+    { kind: 'nvim', label: 'Neovim (no AI)', line: 'Neovim in this folder with your config and plugins. :q drops you to a shell. No AI runs in it.', btn: 'Open Neovim' },
+  ];
+  const plain = (kind) => PLAIN.find((p) => p.kind === kind);
   const signinLine = (kind) => {
-    if (kind === 'shell') return 'A plain shell in this folder, for quick manual work. No AI runs in it.';
+    if (plain(kind)) return plain(kind).line;
     const p = providers.find((x) => x.kind === kind) || providers[0];
     // Publik can set itself up ("Use Publik models"): no key to paste.
     if (p.gate === 'setup') return `${esc(p.label)}: no key needed. <a href="#" data-gate>Use Publik models</a>`;
@@ -26,7 +30,7 @@ export function openNewModal({ api, cfg = {}, onCreated }) {
     return `${esc(p.label)}: no login found here` + (cfg.account_url
       ? `. <a href="${esc(cfg.account_url)}" target="_blank" rel="noopener">Connect it on your account page</a>` : '');
   };
-  const cliField = `<div class="field"><label for="cli-mode">CLI</label><select id="cli-mode">${[...providers, SHELL].map((p) => `<option value="${esc(p.kind)}">${esc(p.label)}</option>`).join('')}</select>
+  const cliField = `<div class="field"><label for="cli-mode">CLI</label><select id="cli-mode">${[...providers, ...PLAIN].map((p) => `<option value="${esc(p.kind)}">${esc(p.label)}</option>`).join('')}</select>
         <div class="faint" id="cli-signin" style="margin-top:6px">${signinLine(providers[0].kind)}</div></div>
       <div class="field" id="model-field" hidden><label for="cli-model">Model</label><select id="cli-model"></select></div>`;
   const bg = document.createElement('div');
@@ -107,13 +111,13 @@ export function openNewModal({ api, cfg = {}, onCreated }) {
     bg.querySelector('#model-field').hidden = !models.length;
     bg.querySelector('#cli-model').innerHTML = models.map((m) => `<option value="${esc(m.id)}">${esc(m.label)}</option>`).join('');
   };
-  // Shell: no browser, seed or model; the button says what it opens.
+  // Shell/Neovim: no browser, seed or model; the button says what it opens.
   const launchBtn = bg.querySelector('#launch-btn');
   const onKind = (kind) => {
     bg.querySelector('#cli-signin').innerHTML = signinLine(kind);
     showModels(kind);
-    bg.querySelectorAll('[data-ai]').forEach((el) => { el.hidden = kind === 'shell'; });
-    launchBtn.textContent = kind === 'shell' ? 'Open shell' : `Launch ${kind === providers[0].kind ? cfg.launchCommand || 'claude' : kind}`;
+    bg.querySelectorAll('[data-ai]').forEach((el) => { el.hidden = !!plain(kind); });
+    launchBtn.textContent = plain(kind)?.btn || `Launch ${kind === providers[0].kind ? cfg.launchCommand || 'claude' : kind}`;
   };
   showModels(providers[0].kind);
   bg.querySelector('#cli-mode').addEventListener('change', (e) => onKind(e.target.value));
@@ -135,12 +139,12 @@ export function openNewModal({ api, cfg = {}, onCreated }) {
     const kind = bg.querySelector('#cli-mode').value;
     if (providers.find((p) => p.kind === kind)?.gate === 'setup') return setUpPublik();
     const btn = bg.querySelector('#launch-btn');
-    const seed = kind === 'shell' ? null : getSeed();
+    const seed = plain(kind) ? null : getSeed();
     const orig = btn.textContent;
     btn.disabled = true;
     try {
       const title = bg.querySelector('#title-input').value;
-      const browser = kind !== 'shell' && bg.querySelector('#browser-mode').value === '1';
+      const browser = !plain(kind) && bg.querySelector('#browser-mode').value === '1';
       const model = bg.querySelector('#model-field:not([hidden]) select')?.value || undefined;
       let name;
       if (seed) {

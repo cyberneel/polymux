@@ -42,6 +42,8 @@ export async function initServer() {
   // Copying in copy-mode emits an OSC52 sequence; the browser terminal turns that
   // into a system-clipboard write, so tmux selections sync to the device clipboard.
   await tmux(['set-option', '-g', 'set-clipboard', 'on']).catch(() => {});
+  // Pass the browser tab's focus/blur through, so Neovim's autoread and gitsigns refresh on return.
+  await tmux(['set-option', '-g', 'focus-events', 'on']).catch(() => {});
 }
 
 // Polymux color palette (kept in sync with src/client/styles.css).
@@ -405,7 +407,7 @@ export async function createSession({ dir, title, resume, fork, seed, browser, k
     const e = new Error(`The ${provider.label} CLI isn't installed on this Polymux instance.`);
     e.statusCode = 400; throw e;
   }
-  if (provider.kind !== 'shell') await ensureSlot(); // at the session cap: makes room, or throws 429 DECK_FULL. A shell is cheap.
+  if (!provider.plain) await ensureSlot(); // at the session cap: makes room, or throws 429 DECK_FULL. A shell is cheap.
   const cleanTitle = (title || '').toString().slice(0, 120).replace(/[\r\n\t]/g, ' ').trim();
 
   // The provider builds the CLI-specific launch command: the binary + resume/fork
@@ -425,7 +427,10 @@ export async function createSession({ dir, title, resume, fork, seed, browser, k
   if (resume && !fork) await tmux(['set-option', '-t', name, '@ccdeck_resume', resume]);
   await setMouse(name, true);
   await styleSession(name);
-  if (provider.kind === 'shell') return name; // the pane's login shell is the session
+  if (provider.plain) { // the pane's login shell is the session; Neovim is typed into it
+    if (provider.kind !== 'shell') await tmux(['send-keys', '-t', name, launch, 'Enter']);
+    return name;
+  }
   await sendLaunch(name, provider, launch, browser);
   // Once Claude has booted: name a fresh titled session (so the name shows in
   // Claude and `claude --resume`) and/or type a seed prompt. Background.
