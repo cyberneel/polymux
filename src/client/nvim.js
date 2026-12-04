@@ -90,7 +90,9 @@ const blank = (w) => Array.from({ length: w }, () => [' ', 0]);
 // Copying: in the tmux view a yank reached the browser as tmux's OSC 52, but here no tmux
 // client is attached, so Neovim tells each Polymux UI (named by nvim_set_client_info) itself.
 // Same rule as the clipboard provider: "+ / "* yanks, or any yank with 'clipboard' unnamed*.
-const COPY_LUA = `vim.api.nvim_create_autocmd('TextYankPost', { group = vim.api.nvim_create_augroup('polymux_copy', {}), callback = function()
+// Also LazyVim's smooth scrolling and other Snacks animations off: every frame crosses the network.
+const ATTACH_LUA = `vim.g.snacks_animate = false
+vim.api.nvim_create_autocmd('TextYankPost', { group = vim.api.nvim_create_augroup('polymux_copy', {}), callback = function()
   local e = vim.v.event
   if not (e.regname == '+' or e.regname == '*' or (e.regname == '' and vim.o.clipboard:find('unnamed'))) then return end
   local text = table.concat(e.regcontents, '\\n') .. (e.regtype == 'V' and '\\n' or '')
@@ -123,7 +125,7 @@ export class NvimLink {
       term.write(MODES_ON);
       this.call('nvim_ui_attach', [term.cols, term.rows, { rgb: true, ext_linegrid: true }]);
       this.call('nvim_set_client_info', ['polymux', {}, 'ui', {}, {}]);
-      this.call('nvim_exec_lua', [COPY_LUA, []]);
+      this.call('nvim_exec_lua', [ATTACH_LUA, []]);
       this.onopen?.();
     };
     ws.onmessage = (ev) => {
