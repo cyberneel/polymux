@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { stat, readdir, mkdir } from 'node:fs/promises';
+import { stat, readdir, mkdir, readFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import crypto from 'node:crypto';
 import { config } from './config.js';
@@ -493,6 +493,24 @@ export async function resizeWindow(name, cols, rows) {
   const r = Math.max(5, Math.min(300, Math.round(Number(rows) || 0)));
   if (!c || !r) return;
   await tmux(['resize-window', '-t', name, '-x', String(c), '-y', String(r)]).catch(() => {});
+}
+
+// The RPC socket of the Neovim running in a session's pane, or null. nvim listens at
+// $XDG_RUNTIME_DIR/nvim.<pid>.0 by default, pid being its server process (the TUI forks an
+// `nvim --embed`), so walk the pane's process tree for the first one that has it.
+// ponytail: assumes XDG_RUNTIME_DIR (systemd sets it); match /proc/net/unix inodes if a box lacks it.
+export async function nvimSocket(name) {
+  if (!isManagedName(name)) return null;
+  const dir = process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid()}`;
+  const todo = [(await tmux(['display-message', '-p', '-t', name, '#{pane_pid}'])).trim()];
+  while (todo.length) {
+    const pid = todo.shift();
+    if (!/^\d+$/.test(pid)) continue;
+    const path = join(dir, `nvim.${pid}.0`);
+    if (await stat(path).then((s) => s.isSocket(), () => false)) return path;
+    todo.push(...(await readFile(`/proc/${pid}/task/${pid}/children`, 'utf8').catch(() => '')).split(/\s+/).filter(Boolean));
+  }
+  return null;
 }
 
 export async function killSession(name) {

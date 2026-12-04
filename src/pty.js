@@ -1,6 +1,7 @@
+import { connect } from 'node:net';
 import pkg from 'node-pty';
 import { isRequestAuthed } from './auth.js';
-import { isManagedName, setMouse, resizeWindow, sessionExists, TMUX_ARGS } from './tmux.js';
+import { isManagedName, setMouse, resizeWindow, sessionExists, nvimSocket, TMUX_ARGS } from './tmux.js';
 import { resolveRemote, isRemoteSessionName, SSH_OPTS } from './remote.js';
 
 const { spawn } = pkg;
@@ -145,21 +146,9 @@ export function attachHandler(socket, req) {
     pty.write(msg);
   });
 
-  // Heartbeat. An idle pane sends nothing, and the Cloudflare hop drops a silent
-  // websocket. The browser only reconnects on its next timer, which a background tab
-  // throttles to about a minute, so a pane came back as "connecting…". A ping keeps the
-  // hop busy. A missed pong means the peer is gone (sleep, network change), so terminate
-  // the socket and the tmux client goes with it.
-  let alive = true;
-  socket.on('pong', () => { alive = true; });
-  const hb = setInterval(() => {
-    if (!alive) { socket.terminate(); return; }
-    alive = false;
-    try { socket.ping(); } catch { /* closing */ }
-  }, 30_000);
-
+  const stopBeat = heartbeat(socket);
   const cleanup = () => {
-    clearInterval(hb);
+    stopBeat();
     if (sessionOwner.get(session) === socket) sessionOwner.delete(session);
     try {
       pty.kill(); // Detaches the tmux client; the session keeps running.
@@ -167,6 +156,59 @@ export function attachHandler(socket, req) {
       /* already gone */
     }
   };
+  socket.on('close', cleanup);
+  socket.on('error', cleanup);
+}
+
+// Heartbeat. An idle pane sends nothing, and the Cloudflare hop drops a silent
+// websocket. The browser only reconnects on its next timer, which a background tab
+// throttles to about a minute, so a pane came back as "connecting…". A ping keeps the
+// hop busy. A missed pong means the peer is gone (sleep, network change), so terminate
+// the socket and whatever it bridges goes with it. Returns the stop function.
+function heartbeat(socket) {
+  let alive = true;
+  socket.on('pong', () => { alive = true; });
+  const hb = setInterval(() => {
+    if (!alive) { socket.terminate(); return; }
+    alive = false;
+    try { socket.ping(); } catch { /* closing */ }
+  }, 30_000);
+  return () => clearInterval(hb);
+}
+
+// Bridge a websocket to the Neovim in a session's pane over nvim's own RPC socket, for the
+// browser's UI-protocol view (src/client/nvim.js). Binary frames are msgpack-RPC, passed through
+// untouched. A text frame is a resize, applied to the tmux window too: nvim draws every attached
+// UI at the smallest one's size, and the pane's own TUI is one of them. 4409 = no Neovim there
+// (any more), and the browser falls back to the terminal.
+export async function nvimHandler(socket, req) {
+  if (!isRequestAuthed(req.headers.cookie)) { socket.close(4401, 'unauthorized'); return; }
+  const session = new URL(req.url, 'http://localhost').searchParams.get('session');
+  if (!isManagedName(session)) { socket.close(4400, 'invalid session'); return; }
+  try { socket._socket?.setNoDelay?.(true); } catch { /* */ }
+  let nv = null;
+  const early = []; // the browser attaches its UI the moment the socket opens, before the lookup below ends
+  socket.on('message', (raw, binary) => {
+    if (binary) { if (nv) nv.write(raw); else early.push(raw); return; }
+    try {
+      const o = JSON.parse(raw.toString());
+      if (o.type !== 'resize' || !o.active) return;
+      appliedSize.delete(session); // the window no longer has the size the attach path last set
+      // ponytail: +1 assumes tmux's one-line status bar; read #{window_height}-#{pane_height} if that ever varies.
+      resizeWindow(session, clampInt(o.cols, 80, 20, 500), clampInt(o.rows, 24, 5, 300) + 1).catch(() => {});
+    } catch { /* not a control frame */ }
+  });
+  const path = await nvimSocket(session).catch(() => null);
+  if (socket.readyState !== socket.OPEN) return;
+  if (!path) { socket.close(4409, 'no neovim'); return; }
+  nv = connect(path);
+  for (const b of early) nv.write(b);
+  nv.on('data', (b) => { if (socket.readyState === socket.OPEN) socket.send(b); });
+  const gone = () => { if (socket.readyState === socket.OPEN) socket.close(4409, 'neovim exited'); };
+  nv.on('close', gone);
+  nv.on('error', gone);
+  const stopBeat = heartbeat(socket);
+  const cleanup = () => { stopBeat(); nv.destroy(); }; // detaches this UI; nvim keeps running
   socket.on('close', cleanup);
   socket.on('error', cleanup);
 }

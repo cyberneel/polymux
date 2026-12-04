@@ -12,6 +12,7 @@ import { openNewModal as openNewModalShared, continueTargets, swapText, backText
 import { gateAtStart } from './publikgate.js';
 import { pickFiles, sendFiles, toast } from './upload.js';
 import { fetchBurn, renderBurnPill, openBurnPopover } from './burnpill.js';
+import { NvimLink } from './nvim.js';
 
 const styleEl = document.createElement('style');
 styleEl.textContent = css;
@@ -262,16 +263,28 @@ function makePane(name) {
   return pane;
 }
 
+// A Neovim session whose pane is in Neovim gets the UI-protocol view (nvim.js) instead of the
+// tmux stream. noNvim: it fell back (no Neovim there after all) until the pane leaves Neovim.
+function wantsNvim(pane) {
+  const s = sessions.find((x) => x.name === pane.name);
+  return !pane.noNvim && s?.kind === 'nvim' && s.paneCommand === 'nvim';
+}
+
 function connectPaneWs(pane) {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  const url = `${proto}://${location.host}/ws/attach?session=${encodeURIComponent(pane.name)}&cols=${pane.term.cols}&rows=${pane.term.rows}&scroll=${scrollMode}`;
-  const ws = new WebSocket(url);
+  const q = `session=${encodeURIComponent(pane.name)}`;
+  const nv = wantsNvim(pane);
+  const ws = nv
+    ? new NvimLink(`${proto}://${location.host}/ws/nvim?${q}`, pane.term)
+    : new WebSocket(`${proto}://${location.host}/ws/attach?${q}&cols=${pane.term.cols}&rows=${pane.term.rows}&scroll=${scrollMode}`);
   pane.sent = null;
-  ws.binaryType = 'arraybuffer';
   pane.ws = ws;
   pane.since ||= Date.now();
   ws.onopen = () => { pane.since = 0; pane.lost = false; sendPaneResize(pane); if (pane.name === currentSession) renderConn(); };
-  ws.onmessage = (ev) => { pane.term.write(typeof ev.data === 'string' ? ev.data : new Uint8Array(ev.data)); };
+  if (!nv) {
+    ws.binaryType = 'arraybuffer';
+    ws.onmessage = (ev) => { pane.term.write(typeof ev.data === 'string' ? ev.data : new Uint8Array(ev.data)); };
+  }
   ws.onclose = (ev) => {
     if (ev.code === 4401) { location.href = '/login.html'; return; }
     if (ev.code === 4404 || ev.code === 4400) {
@@ -282,6 +295,7 @@ function connectPaneWs(pane) {
     }
     if (pane.dispose) return;
     if (pane.manual) { pane.manual = false; return; }
+    if (ev.code === 4409) { pane.noNvim = true; connectPaneWs(pane); return; } // Neovim quit: back to the shell
     pane.since ||= Date.now();
     pane.lost = true;
     if (pane.name === currentSession) renderConn();
@@ -979,6 +993,11 @@ async function refreshSessions() {
       prevStatus[s.name] = s.claudeStatus;
     }
     attention.delete(currentSession);
+    // A pane that went into Neovim switches to the Neovim view; one that left it may again later.
+    for (const p of panes.values()) {
+      if (sessions.find((x) => x.name === p.name)?.paneCommand !== 'nvim') p.noNvim = false;
+      else if (wantsNvim(p) && !(p.ws instanceof NvimLink) && p.ws?.readyState === WebSocket.OPEN) { p.manual = true; p.ws.close(); connectPaneWs(p); }
+    }
     titleEl.textContent = document.title = titleOf(currentSession);
     renderParked();
     renderSidebar();

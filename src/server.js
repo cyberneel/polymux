@@ -28,7 +28,7 @@ import {
   waitState,
 } from './tmux.js';
 import { registerDevice, apnsEnabled } from './apns.js';
-import { attachHandler } from './pty.js';
+import { attachHandler, nvimHandler } from './pty.js';
 import { initServer } from './tmux.js';
 import { attachAgents } from './agents.js';
 import { listHistory, cliHistory, keepCliTitles, claudeLiveMeta } from './history.js';
@@ -907,6 +907,9 @@ app.post('/api/restore/snapshot', async (req, reply) => {
 app.register(async (instance) => {
   instance.get('/ws/attach', { websocket: true }, (socket, req) => {
     attachHandler(socket, req.raw);
+  });
+  instance.get('/ws/nvim', { websocket: true }, (socket, req) => {
+    nvimHandler(socket, req.raw);
   });
 });
 
