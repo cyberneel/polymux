@@ -156,7 +156,7 @@ setInterval(renderConn, 1000);
 function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 
 const TERM_OPTS = {
-  fontFamily: "'JetBrains Mono','SF Mono','Fira Code',ui-monospace,monospace",
+  fontFamily: "'JetBrains Mono','SF Mono','Fira Code','Symbols Nerd Font Mono',ui-monospace,monospace",
   fontSize: isMobile ? 12 : 13, lineHeight: 1.0, cursorBlink: true, scrollback: 10000, allowProposedApi: true,
   theme: {
     // FridayOS dark palette; the terminal stays black in light mode too.
@@ -167,6 +167,12 @@ const TERM_OPTS = {
     cyan: '#5fd3d3', brightCyan: '#5fd3d3', white: '#e6edf3', brightWhite: '#ffffff',
   },
 };
+
+// Canvas/WebGL drawing never triggers a webfont load, and the WebGL atlas keeps any
+// glyph it drew as tofu, so load the icon font explicitly and redraw once it's in.
+document.fonts.load("13px 'Symbols Nerd Font Mono'").then(() => {
+  for (const p of panes.values()) { p.term.clearTextureAtlas(); p.term.refresh(0, p.term.rows - 1); }
+}).catch(() => {});
 
 function shortcutGuard(e) {
   if (e.type !== 'keydown') return true;
