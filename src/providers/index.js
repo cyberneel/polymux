@@ -8,12 +8,15 @@ import { claude } from './claude.js';
 import { codex } from './codex.js';
 import { agy } from './agy.js';
 import { publik } from './publik.js';
+import { shell } from './shell.js';
 
-const PROVIDERS = { claude, codex, agy, publik };
+const PROVIDERS = { claude, codex, agy, publik, shell };
 
 // Default to Claude so sessions created before `kind` existed keep working.
 export const DEFAULT_KIND = 'claude';
-export const PROVIDER_KINDS = Object.keys(PROVIDERS);
+// The AI CLIs. `shell` (a plain shell) is a kind but not an engine: kept out of the picker's engine
+// list, swaps and Friday's create_session.
+export const PROVIDER_KINDS = Object.keys(PROVIDERS).filter((k) => k !== 'shell');
 export function getProvider(kind) { return PROVIDERS[kind] || PROVIDERS[DEFAULT_KIND]; }
 export function providerList() { return PROVIDER_KINDS.map((k) => ({ kind: k, label: PROVIDERS[k].label })); }
 // Sessions that run the Claude Code CLI itself (Publik is Claude Code on another API): `claude

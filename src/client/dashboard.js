@@ -565,7 +565,7 @@ const parkedTip = (s) => `On background job${s.parked.jobName ? ` “${s.parked.
 function cardHtml(s) {
   const st = statusOf(s);
   return `<div class="card" data-name="${esc(s.name)}">
-    <div class="card-head"><div class="card-title" title="${esc(s.title)}">${s.origin === 'proactive' ? wisp('Started by Friday') : ''}${s.kind && s.kind !== 'claude' ? `<span class="card-cli" title="${esc(s.kind)} CLI">${esc(s.kind)}</span>` : ''}<a class="card-open" href="/terminal.html?session=${encodeURIComponent(s.name)}">${esc(s.title)}</a></div></div>
+    <div class="card-head"><div class="card-title" title="${esc(s.title)}">${s.origin === 'proactive' ? wisp('Started by Friday') : ''}${s.kind && s.kind !== 'claude' ? `<span class="card-cli" title="${s.kind === 'shell' ? 'A plain shell, no AI' : `${esc(s.kind)} CLI`}">${esc(s.kind)}</span>` : ''}<a class="card-open" href="/terminal.html?session=${encodeURIComponent(s.name)}">${esc(s.title)}</a></div></div>
     <div class="card-dir" title="${esc(s.dir)}">${esc(shortDir(s.dir))}</div>
     <pre class="preview" data-preview="${esc(s.name)}">${esc(previews.get(s.name)?.text ?? '…')}</pre>
     <div class="card-foot">

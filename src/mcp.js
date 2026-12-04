@@ -37,7 +37,7 @@ const FULL = (place) => `this deck is already running its limit of ${config.maxS
 async function liveSessions() {
   const sessions = await listSessions().catch(() => []);
   try { await attachAgents(sessions); } catch { /* */ }
-  return sessions;
+  return sessions.filter((s) => s.kind !== 'shell'); // the user's own shells: no agent types into one
 }
 // Unique title match in `arr`, or null if zero / more than one.
 function pickByTitle(arr, getTitle, q) {

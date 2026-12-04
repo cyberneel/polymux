@@ -405,7 +405,7 @@ export async function createSession({ dir, title, resume, fork, seed, browser, k
     const e = new Error(`The ${provider.label} CLI isn't installed on this Polymux instance.`);
     e.statusCode = 400; throw e;
   }
-  await ensureSlot(); // at the session cap: makes room, or throws 429 DECK_FULL
+  if (provider.kind !== 'shell') await ensureSlot(); // at the session cap: makes room, or throws 429 DECK_FULL. A shell is cheap.
   const cleanTitle = (title || '').toString().slice(0, 120).replace(/[\r\n\t]/g, ' ').trim();
 
   // The provider builds the CLI-specific launch command: the binary + resume/fork
@@ -425,6 +425,7 @@ export async function createSession({ dir, title, resume, fork, seed, browser, k
   if (resume && !fork) await tmux(['set-option', '-t', name, '@ccdeck_resume', resume]);
   await setMouse(name, true);
   await styleSession(name);
+  if (provider.kind === 'shell') return name; // the pane's login shell is the session
   await sendLaunch(name, provider, launch, browser);
   // Once Claude has booted: name a fresh titled session (so the name shows in
   // Claude and `claude --resume`) and/or type a seed prompt. Background.
@@ -523,8 +524,8 @@ export async function sessionDir(name) {
 
 export async function sessionExists(name) {
   if (!isManagedName(name)) return false;
-  const out = await tmux(['has-session', '-t', name]).then(() => true).catch(() => false);
-  return out;
+  // Not has-session: tmux() turns its "can't find session" into '', so that said yes to every name.
+  return (await tmux(['list-sessions', '-F', '#{session_name}'])).split('\n').includes(name);
 }
 
 // Last N lines of the active pane, for a card preview.

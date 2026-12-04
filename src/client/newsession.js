@@ -11,9 +11,11 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 export function openNewModal({ api, cfg = {}, onCreated }) {
   let currentPath = (cfg.roots && cfg.roots[0]) || cfg.home || '/';
   const providers = (cfg.providers && cfg.providers.length) ? cfg.providers : [{ kind: 'claude', label: 'Claude' }];
-  // CLI picker only appears when more than one provider is available; the line under it says
-  // which login that CLI will use (logins are managed on the account page when there is one).
+  // The CLI picker lists the connected engines, then Shell (a plain shell on this host, no AI);
+  // the line under it says which login that CLI will use (logins are managed on the account page).
+  const SHELL = { kind: 'shell', label: 'Shell (no AI)' };
   const signinLine = (kind) => {
+    if (kind === 'shell') return 'A plain shell in this folder, for quick manual work. No AI runs in it.';
     const p = providers.find((x) => x.kind === kind) || providers[0];
     // Publik can set itself up ("Use Publik models"): no key to paste.
     if (p.gate === 'setup') return `${esc(p.label)}: no key needed. <a href="#" data-gate>Use Publik models</a>`;
@@ -24,11 +26,9 @@ export function openNewModal({ api, cfg = {}, onCreated }) {
     return `${esc(p.label)}: no login found here` + (cfg.account_url
       ? `. <a href="${esc(cfg.account_url)}" target="_blank" rel="noopener">Connect it on your account page</a>` : '');
   };
-  const cliField = providers.length > 1
-    ? `<div class="field"><label for="cli-mode">CLI</label><select id="cli-mode">${providers.map((p) => `<option value="${esc(p.kind)}">${esc(p.label)}</option>`).join('')}</select>
+  const cliField = `<div class="field"><label for="cli-mode">CLI</label><select id="cli-mode">${[...providers, SHELL].map((p) => `<option value="${esc(p.kind)}">${esc(p.label)}</option>`).join('')}</select>
         <div class="faint" id="cli-signin" style="margin-top:6px">${signinLine(providers[0].kind)}</div></div>
-      <div class="field" id="model-field" hidden><label for="cli-model">Model</label><select id="cli-model"></select></div>`
-    : '';
+      <div class="field" id="model-field" hidden><label for="cli-model">Model</label><select id="cli-model"></select></div>`;
   const bg = document.createElement('div');
   bg.className = 'modal-bg';
   bg.innerHTML = `
@@ -48,14 +48,14 @@ export function openNewModal({ api, cfg = {}, onCreated }) {
         <label for="title-input">Title <span class="faint">(optional)</span></label>
         <input id="title-input" placeholder="defaults to the folder name" spellcheck="false" />
       </div>
-      <div class="field">
+      <div class="field" data-ai>
         <label for="browser-mode">Browser access <span class="faint">(optional)</span></label>
         <select id="browser-mode">
           <option value="">None</option>
           <option value="1">Attach a logged-in Chrome (CDP)</option>
         </select>
       </div>
-      ${SEED_FIELD_HTML}
+      <div data-ai>${SEED_FIELD_HTML}</div>
       <div class="error" id="modal-error"></div>
       <div class="modal-actions">
         <button id="cancel-btn">Cancel</button>
@@ -107,8 +107,16 @@ export function openNewModal({ api, cfg = {}, onCreated }) {
     bg.querySelector('#model-field').hidden = !models.length;
     bg.querySelector('#cli-model').innerHTML = models.map((m) => `<option value="${esc(m.id)}">${esc(m.label)}</option>`).join('');
   };
-  if (cliField) showModels(providers[0].kind);
-  bg.querySelector('#cli-mode')?.addEventListener('change', (e) => { bg.querySelector('#cli-signin').innerHTML = signinLine(e.target.value); showModels(e.target.value); });
+  // Shell: no browser, seed or model; the button says what it opens.
+  const launchBtn = bg.querySelector('#launch-btn');
+  const onKind = (kind) => {
+    bg.querySelector('#cli-signin').innerHTML = signinLine(kind);
+    showModels(kind);
+    bg.querySelectorAll('[data-ai]').forEach((el) => { el.hidden = kind === 'shell'; });
+    launchBtn.textContent = kind === 'shell' ? 'Open shell' : `Launch ${kind === providers[0].kind ? cfg.launchCommand || 'claude' : kind}`;
+  };
+  showModels(providers[0].kind);
+  bg.querySelector('#cli-mode').addEventListener('change', (e) => onKind(e.target.value));
   // Publik's gate, then the line again from fresh /api/config.
   const setUpPublik = () => openPublikGate({ api, onDone: async () => {
     const fresh = await api('/api/config').catch(() => null);
@@ -124,15 +132,15 @@ export function openNewModal({ api, cfg = {}, onCreated }) {
 
   bg.querySelector('#launch-btn').addEventListener('click', async () => {
     errEl.textContent = '';
-    if (providers.find((p) => p.kind === bg.querySelector('#cli-mode')?.value)?.gate === 'setup') return setUpPublik();
+    const kind = bg.querySelector('#cli-mode').value;
+    if (providers.find((p) => p.kind === kind)?.gate === 'setup') return setUpPublik();
     const btn = bg.querySelector('#launch-btn');
-    const seed = getSeed();
+    const seed = kind === 'shell' ? null : getSeed();
     const orig = btn.textContent;
     btn.disabled = true;
     try {
       const title = bg.querySelector('#title-input').value;
-      const browser = bg.querySelector('#browser-mode').value === '1';
-      const kind = bg.querySelector('#cli-mode')?.value || 'claude';
+      const browser = kind !== 'shell' && bg.querySelector('#browser-mode').value === '1';
       const model = bg.querySelector('#model-field:not([hidden]) select')?.value || undefined;
       let name;
       if (seed) {

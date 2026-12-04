@@ -109,7 +109,7 @@ export async function ensureSlot() {
   const max = config.maxSessions;
   if (!max) return;
   const sessions = await observe();
-  while (sessions.length >= max) {
+  while (sessions.filter((s) => s.kind !== 'shell').length >= max) { // shells don't count
     const s = pickEvictable(sessions, idleSince, Date.now());
     if (!s) {
       const e = new Error(`This deck runs up to ${max} Deep Session${max === 1 ? '' : 's'} at once and ${max === 1 ? 'it is' : `all ${max} are`} in use. Close one to start another.`);

@@ -52,7 +52,7 @@ document.body.innerHTML = `
       <button id="sb-new" class="sb-new">New Deep Session</button>
       <button id="sb-resume" class="sb-new sb-resume">Resume a Deep Session</button>
       <div id="sb-list" tabindex="0" role="region" aria-label="Deep Sessions"></div>
-      <div class="sb-foot faint">Alt+\` to cycle, Alt+1–9 to jump</div>
+      <div class="sb-foot faint">Alt+\` to cycle, Alt+1–9 to jump${isMobile ? '' : '. Drag one onto the terminal to split it'}</div>
     </aside>
     <div id="sb-backdrop"></div>
     <main id="main">
@@ -180,11 +180,42 @@ const panes = new Map(); // name -> pane
 let gCols = 80;
 let gRows = 24;
 
+// ---- split panes (desktop): drag a session from the sidebar onto a pane's edge to split it, or
+// onto its middle to put it there; drag a pane's header to move it. The layout is a tree: a leaf
+// is a session name, a split is { dir: 'row' | 'col', a, b, r } with r = a's share. Phones keep one.
+const leaves = (n) => (typeof n === 'string' ? [n] : [...leaves(n.a), ...leaves(n.b)]);
+const mapLeaf = (n, f) => (typeof n === 'string' ? f(n) : { ...n, a: mapLeaf(n.a, f), b: mapLeaf(n.b, f) });
+// The tree without that leaf (its sibling takes the split's place); null if it was the only one.
+const without = (n, name) => {
+  if (typeof n === 'string') return n === name ? null : n;
+  const a = without(n.a, name), b = without(n.b, name);
+  return a && b ? { ...n, a, b } : a || b;
+};
+let layout = currentSession;
+if (!isMobile && currentSession) {
+  try {
+    // The saved arrangement comes back, with this session in the pane that had focus.
+    const saved = JSON.parse(localStorage.getItem('ccdeck.layout') || 'null');
+    const tree = saved && (leaves(saved.tree).includes(currentSession) ? saved.tree : mapLeaf(saved.tree, (n) => (n === saved.focus ? currentSession : n)));
+    if (tree && leaves(tree).includes(currentSession)) layout = tree;
+  } catch { /* none saved, or garbled */ }
+}
+const saveLayout = () => { if (!isMobile) try { localStorage.setItem('ccdeck.layout', JSON.stringify({ tree: layout, focus: currentSession })); } catch { /* */ } };
+const park = document.createElement('div'); // hidden warm panes wait here
+park.hidden = true;
+const layEl = document.createElement('div');
+layEl.className = 'lay';
+const hint = document.createElement('div'); // where a dragged session will land
+hint.id = 'drop-hint';
+hint.hidden = true;
+termHost.append(layEl, park, hint);
+
 function makePane(name) {
   const wrap = document.createElement('div');
   wrap.className = 'pane';
-  wrap.style.cssText = 'position:absolute;inset:0;display:none;';
-  termHost.appendChild(wrap);
+  wrap.style.cssText = 'position:absolute;inset:0;';
+  park.appendChild(wrap);
+  wrap.addEventListener('focusin', () => setCurrent(name)); // clicked into a split pane
 
   const term = new Terminal(TERM_OPTS);
   const fit = new FitAddon();
@@ -233,8 +264,9 @@ function makePane(name) {
 
 function connectPaneWs(pane) {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  const url = `${proto}://${location.host}/ws/attach?session=${encodeURIComponent(pane.name)}&cols=${gCols}&rows=${gRows}&scroll=${scrollMode}`;
+  const url = `${proto}://${location.host}/ws/attach?session=${encodeURIComponent(pane.name)}&cols=${pane.term.cols}&rows=${pane.term.rows}&scroll=${scrollMode}`;
   const ws = new WebSocket(url);
+  pane.sent = null;
   ws.binaryType = 'arraybuffer';
   pane.ws = ws;
   pane.since ||= Date.now();
@@ -242,7 +274,12 @@ function connectPaneWs(pane) {
   ws.onmessage = (ev) => { pane.term.write(typeof ev.data === 'string' ? ev.data : new Uint8Array(ev.data)); };
   ws.onclose = (ev) => {
     if (ev.code === 4401) { location.href = '/login.html'; return; }
-    if (ev.code === 4404 || ev.code === 4400) { pane.ended = true; if (pane.name === currentSession) renderConn(); return; }
+    if (ev.code === 4404 || ev.code === 4400) {
+      pane.ended = true;
+      if (leaves(layout).length > 1) dropPane(pane.name); // a split closes; a lone pane says it ended
+      else if (pane.name === currentSession) renderConn();
+      return;
+    }
     if (pane.dispose) return;
     if (pane.manual) { pane.manual = false; return; }
     pane.since ||= Date.now();
@@ -271,9 +308,12 @@ function reconnectWhenUp(pane) {
 
 function sendPaneResize(pane) {
   if (pane.ws?.readyState !== WebSocket.OPEN) return;
-  // active:true only for the focused pane -> the server sizes the tmux window to
-  // this device. Background warm panes resize just their own client terminal.
-  pane.ws.send(JSON.stringify({ type: 'resize', cols: gCols, rows: gRows, active: pane.name === currentSession }));
+  // active:true for the panes on screen -> the server sizes each one's tmux window to
+  // this device. Hidden warm panes resize just their own client terminal.
+  const { cols, rows } = pane.term, active = leaves(layout).includes(pane.name), key = `${cols}x${rows}${active}`;
+  if (pane.sent === key) return;
+  pane.sent = key;
+  pane.ws.send(JSON.stringify({ type: 'resize', cols, rows, active }));
 }
 
 function disposePane(name) {
@@ -287,48 +327,185 @@ function disposePane(name) {
   panes.delete(name);
 }
 
-// Lock every warm pane to one size so tmux (sizes a multi-client window to the
-// latest client) never shrinks the visible pane to a hidden one.
+// Hidden warm panes keep the focused pane's size, so switching one in needs no reflow.
 function setSize(cols, rows) {
-  if (!cols || !rows || (cols === gCols && rows === gRows)) return;
+  if (!cols || !rows) return;
   gCols = cols; gRows = rows;
-  for (const p of panes.values()) { try { p.term.resize(cols, rows); } catch { /* */ } sendPaneResize(p); }
+  const shown = leaves(layout);
+  for (const p of panes.values()) if (!shown.includes(p.name)) { try { p.term.resize(cols, rows); } catch { /* */ } sendPaneResize(p); }
 }
 
-function fitActive() {
+// Each pane on screen fits its own box.
+function fitAll() {
+  for (const n of leaves(layout)) {
+    const p = panes.get(n);
+    if (!p) continue;
+    try { p.fit.fit(); } catch { /* */ }
+    sendPaneResize(p);
+  }
   const p = panes.get(currentSession);
-  if (!p) return;
-  p.fit.fit();
-  setSize(p.term.cols, p.term.rows);
+  if (p) setSize(p.term.cols, p.term.rows);
 }
 
-function showPane(name) {
-  for (const [n, p] of panes) p.wrap.style.display = n === name ? 'block' : 'none';
-  const p = panes.get(name);
-  if (!p) return;
-  // After the element is visible, fit and force a repaint — a renderer that was
-  // hidden (display:none) hasn't painted its buffer to the canvas yet.
+function buildLayout(n, multi) {
+  if (typeof n === 'string') {
+    const leaf = document.createElement('div');
+    leaf.className = 'leaf';
+    leaf.dataset.name = n;
+    if (multi) leaf.innerHTML = '<div class="leaf-head" draggable="true" title="Drag to move this pane"><span class="lh-title"></span><button class="lh-close" title="Close this pane. The session keeps running." aria-label="Close pane">×</button></div>';
+    const body = document.createElement('div');
+    body.className = 'leaf-body';
+    body.appendChild(panes.get(n).wrap);
+    leaf.appendChild(body);
+    return leaf;
+  }
+  const box = document.createElement('div');
+  box.className = `split ${n.dir}`;
+  const a = buildLayout(n.a, multi), b = buildLayout(n.b, multi), bar = document.createElement('div');
+  bar.className = 'divider';
+  const size = () => { a.style.flex = `${n.r} 1 0`; b.style.flex = `${1 - n.r} 1 0`; };
+  size();
+  // Drag the divider to resize, like tmux's pane borders.
+  bar.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    bar.setPointerCapture(e.pointerId);
+    const move = (ev) => {
+      const r = box.getBoundingClientRect();
+      n.r = Math.min(0.9, Math.max(0.1, n.dir === 'row' ? (ev.clientX - r.left) / r.width : (ev.clientY - r.top) / r.height));
+      size();
+      onResize();
+    };
+    bar.addEventListener('pointermove', move);
+    bar.addEventListener('pointerup', () => { bar.removeEventListener('pointermove', move); saveLayout(); panes.get(currentSession)?.term.focus(); }, { once: true });
+  });
+  box.append(a, bar, b);
+  return box;
+}
+
+function renderLayout() {
+  const shown = leaves(layout);
+  for (const n of shown) if (!panes.has(n)) makePane(n);
+  for (const p of panes.values()) park.appendChild(p.wrap);
+  layEl.replaceChildren(buildLayout(layout, shown.length > 1));
+  updateLeafHeads();
+  saveLayout();
+  // Once the panes are in their boxes, fit and force a repaint: a renderer that was
+  // hidden hasn't painted its buffer to the canvas yet.
   requestAnimationFrame(() => {
-    p.fit.fit();
-    setSize(p.term.cols, p.term.rows);
-    try { p.term.refresh(0, p.term.rows - 1); } catch { /* */ }
-    p.term.focus();
+    fitAll();
+    for (const n of shown) { const t = panes.get(n)?.term; try { t.refresh(0, t.rows - 1); } catch { /* */ } }
+    panes.get(currentSession)?.term.focus();
   });
   renderConn();
 }
 
-// Keep the current + (WARM-1) most-recent sessions attached; drop the rest.
+function updateLeafHeads() {
+  for (const el of layEl.querySelectorAll('.leaf')) {
+    const t = el.querySelector('.lh-title');
+    if (t) t.textContent = titleOf(el.dataset.name);
+    el.classList.toggle('focused', el.dataset.name === currentSession);
+  }
+}
+
+// The session the top bar, key bar and uploads act on.
+function setCurrent(name) {
+  if (!name || name === currentSession) return;
+  currentSession = name;
+  bumpMru(name);
+  attention.delete(name); // you're now viewing it
+  history.replaceState({}, '', `?session=${encodeURIComponent(name)}`);
+  titleEl.textContent = document.title = titleOf(name);
+  renderParked();
+  renderSidebar();
+  updateLeafHeads();
+  renderConn();
+  saveLayout();
+}
+
+// Put `name` at `side` of the pane showing `target`: an edge splits it, the middle swaps in
+// (one already on screen trades places).
+function placePane(name, target, side) {
+  if (name === target) return;
+  if (side === 'center') layout = mapLeaf(layout, (n) => (n === target ? name : n === name ? target : n));
+  else {
+    if (leaves(layout).includes(name)) layout = without(layout, name);
+    const first = side === 'left' || side === 'top';
+    layout = mapLeaf(layout, (n) => (n === target ? { dir: side === 'left' || side === 'right' ? 'row' : 'col', r: 0.5, a: first ? name : target, b: first ? target : name } : n));
+  }
+  setCurrent(name);
+  renderLayout();
+  reconcileWarm();
+}
+
+// Close a pane (its session keeps running). A gone session's last pane moves to another session.
+function dropPane(name) {
+  if (!leaves(layout).includes(name)) return;
+  const rest = without(layout, name);
+  if (!rest) {
+    const next = groupedSessions().find((s) => s.name !== name); // prefers a native session
+    if (next) switchTo(next.name); else location.href = '/'; // nothing left to show
+    return;
+  }
+  layout = rest;
+  if (name === currentSession) setCurrent(leaves(rest)[0]);
+  renderLayout();
+  reconcileWarm();
+}
+
+const DRAG = 'text/x-polymux-session';
+let dragging = false; // the sidebar holds still while one of its items is dragged
+function dropZone(e) {
+  const leaf = e.target.closest?.('.leaf');
+  if (!leaf) return null;
+  const r = leaf.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+  const dx = Math.min(x, 1 - x), dy = Math.min(y, 1 - y);
+  const side = Math.min(dx, dy) > 0.25 ? 'center' : dx < dy ? (x < 0.5 ? 'left' : 'right') : (y < 0.5 ? 'top' : 'bottom');
+  return { leaf, r, side };
+}
+if (!isMobile) {
+  layEl.addEventListener('dragstart', (e) => {
+    const h = e.target.closest?.('.leaf-head');
+    if (h) { e.dataTransfer.setData(DRAG, h.parentElement.dataset.name); e.dataTransfer.effectAllowed = 'move'; }
+  });
+  layEl.addEventListener('click', (e) => {
+    const close = e.target.closest('.lh-close');
+    if (close) { e.stopPropagation(); dropPane(close.closest('.leaf').dataset.name); }
+  });
+  termHost.addEventListener('dragover', (e) => {
+    if (!e.dataTransfer.types.includes(DRAG)) return;
+    const z = dropZone(e);
+    if (!z) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    const h = termHost.getBoundingClientRect(), { r } = z;
+    const [x, y, w, ht] = { left: [0, 0, 0.5, 1], right: [0.5, 0, 0.5, 1], top: [0, 0, 1, 0.5], bottom: [0, 0.5, 1, 0.5], center: [0, 0, 1, 1] }[z.side];
+    Object.assign(hint.style, { left: `${r.left - h.left + x * r.width}px`, top: `${r.top - h.top + y * r.height}px`, width: `${w * r.width}px`, height: `${ht * r.height}px` });
+    hint.hidden = false;
+  });
+  termHost.addEventListener('dragleave', (e) => { if (!termHost.contains(e.relatedTarget)) hint.hidden = true; });
+  termHost.addEventListener('drop', (e) => {
+    hint.hidden = true;
+    const name = e.dataTransfer.getData(DRAG), z = dropZone(e);
+    if (!name || !z) return;
+    e.preventDefault();
+    placePane(name, z.leaf.dataset.name, z.side);
+  });
+  document.addEventListener('dragstart', (e) => { if (e.target.closest?.('.sb-item')) dragging = true; });
+  document.addEventListener('dragend', () => { if (dragging) { dragging = false; renderSidebar(); } hint.hidden = true; });
+}
+
+// Keep the panes on screen + the most-recent others (WARM in all) attached; drop the rest.
 function reconcileWarm() {
   const order = mruOrderedExisting();
   const warm = new Set(order.slice(0, WARM));
-  warm.add(currentSession);
+  for (const n of leaves(layout)) warm.add(n);
   for (const name of warm) if (name && !panes.has(name)) makePane(name);
   for (const n of [...panes.keys()]) if (!warm.has(n)) disposePane(n);
 }
 
 function applySidebar() {
   appEl.classList.toggle('collapsed', !sidebarOpen);
-  setTimeout(fitActive, 60);
+  setTimeout(fitAll, 60);
 }
 
 // ---- scroll mode toggle: re-attach every pane with the new mode ----
@@ -408,8 +585,8 @@ async function openNewModal() {
   openNewModalShared({ api, cfg, onCreated: async (name) => { await refreshSessions(); switchTo(name); } });
 }
 
-// Tapping the terminal focuses the active session (raises the iOS keyboard).
-termHost.addEventListener('click', () => { panes.get(currentSession)?.term.focus(); });
+// Tapping the terminal focuses the pane tapped (raises the iOS keyboard).
+termHost.addEventListener('click', (e) => { panes.get(e.target.closest('.leaf')?.dataset.name || currentSession)?.term.focus(); });
 
 // Touch scrolling in tmux mode: xterm only sends mouse *drag* on touch over the
 // alt-screen, so tmux copy-mode never scrolls (desktop uses the wheel). Translate
@@ -726,7 +903,7 @@ if (isMobile && window.visualViewport) {
   const onVV = () => {
     const keyboardUp = window.innerHeight - vv.height > 120;
     appEl.style.height = keyboardUp ? `${vv.height}px` : '';
-    fitActive();
+    fitAll();
   };
   vv.addEventListener('resize', onVV);
   vv.addEventListener('scroll', onVV);
@@ -786,6 +963,7 @@ async function refreshSessions() {
     titleEl.textContent = document.title = titleOf(currentSession);
     renderParked();
     renderSidebar();
+    updateLeafHeads();
   } catch { /* */ }
 }
 
@@ -829,7 +1007,7 @@ function sidebarItemHtml(s, i) {
   const num = i < 9 ? `<span class="sb-num">${i + 1}</span>` : '';
   const dirLine = s.remote ? `${esc(s.host)}: ${esc(baseName(s.dir))}` : esc(baseName(s.dir));
   // Badge non-Claude CLIs (e.g. codex) so it's clear which tool a session runs.
-  const cliTag = (s.kind && s.kind !== 'claude') ? `<span class="sb-cli" title="${esc(s.kind)} CLI">${esc(s.kind)}</span>` : '';
+  const cliTag = (s.kind && s.kind !== 'claude') ? `<span class="sb-cli" title="${s.kind === 'shell' ? 'A plain shell, no AI' : `${esc(s.kind)} CLI`}">${esc(s.kind)}</span>` : '';
   // Deep Sessions Friday started or reports to show Wisp in the status dot's place, in the
   // dot's color; clicking it lists those Friday threads.
   const label = s.fridayThreads?.length ? 'Reports to Friday' : 'Started by Friday';
@@ -842,7 +1020,8 @@ function sidebarItemHtml(s, i) {
     : `${s.liveSessionId ? `<button class="sb-share" title="Share this Deep Session's context" data-share="${esc(s.name)}">${SHARE_ICON}</button>` : ''}
         <button class="sb-rename" title="Rename Deep Session" aria-label="Rename Deep Session" data-rename="${esc(s.name)}"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 2.5 13.5 5 5.5 13H3v-2.5z"/></svg></button>
         <button class="sb-kill" title="Kill Deep Session" aria-label="Kill Deep Session" data-kill="${esc(s.name)}"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>`;
-  return `<div class="sb-item ${cur ? 'current' : ''} ${att ? 'attn' : ''} ${done ? 'done' : ''} ${s.remote ? 'remote' : ''}" data-name="${esc(s.name)}">
+  const shown = !cur && leaves(layout).includes(s.name); // in another split pane
+  return `<div class="sb-item ${cur ? 'current' : ''} ${shown ? 'shown' : ''} ${att ? 'attn' : ''} ${done ? 'done' : ''} ${s.remote ? 'remote' : ''}" data-name="${esc(s.name)}"${isMobile ? '' : ' draggable="true"'}>
       ${dot}
       <span class="sb-meta"><span class="sb-title">${cliTag}${esc(s.title)}</span><span class="sb-dir">${dirLine}</span></span>
       ${done ? DONE_TAG : att ? '<span class="sb-attn" role="img" title="Needs your attention" aria-label="Needs your attention"></span>' : num}
@@ -879,6 +1058,7 @@ function openWispMenu(b) {
 }
 
 function renderSidebar() {
+  if (dragging) return; // re-rendering would pull the dragged item out from under the drag
   const list = document.getElementById('sb-list');
   const ordered = orderedSessions();
   const local = ordered.filter((s) => !s.remote);
@@ -892,8 +1072,10 @@ function renderSidebar() {
   html += local.map((s) => sidebarItemHtml(s, idx++)).join('');
   if (remote.length) { html += group('Remote'); html += remote.map((s) => sidebarItemHtml(s, idx++)).join(''); }
   list.innerHTML = html || '<div class="faint" style="padding:12px">No active Deep Sessions</div>';
-  list.querySelectorAll('.sb-item').forEach((el) =>
-    el.addEventListener('click', (e) => { if (!e.target.closest('.sb-kill, .sb-rename, .sb-share, .sb-wisp')) switchTo(el.dataset.name); }));
+  list.querySelectorAll('.sb-item').forEach((el) => {
+    el.addEventListener('click', (e) => { if (!e.target.closest('.sb-kill, .sb-rename, .sb-share, .sb-wisp')) switchTo(el.dataset.name); });
+    el.addEventListener('dragstart', (e) => { e.dataTransfer.setData(DRAG, el.dataset.name); e.dataTransfer.effectAllowed = 'move'; });
+  });
   list.querySelectorAll('.sb-wisp').forEach((b) =>
     b.addEventListener('click', (e) => { e.stopPropagation(); openWispMenu(b); }));
   updateNotesBtn();
@@ -933,33 +1115,25 @@ async function killSessionFromSidebar(name) {
 async function killSession(name) {
   try { await api(`/api/sessions/${name}`, { method: 'DELETE' }); }
   catch (e) { toast('Kill failed: ' + e.message, { kind: 'error', action: 'Retry', onAction: () => killSession(name) }); return; }
-  if (panes.has(name)) disposePane(name);
   await refreshSessions();
-  if (name === currentSession) {
-    const next = groupedSessions()[0]; // killed one is gone from the list now (prefers a native session)
-    if (next) switchTo(next.name); // currentSession is still the (dead) name, so this proceeds
-    else location.href = '/'; // nothing left to show
-  }
+  dropPane(name); // its split closes; a lone pane moves to the next session
+  if (panes.has(name)) disposePane(name);
 }
 
 // ---- switching (instant when the target is already warm) ----
+// One on screen gets focus; any other takes the focused pane's place.
 function switchTo(name) {
   if (!name || name === currentSession) return;
-  if (!panes.has(name)) makePane(name);
-  currentSession = name;
-  bumpMru(name);
-  attention.delete(name); // you're now viewing it
-  history.replaceState({}, '', `?session=${encodeURIComponent(name)}`);
-  titleEl.textContent = document.title = titleOf(name);
-  renderParked();
+  const shown = leaves(layout);
+  if (!shown.includes(name)) layout = shown.includes(currentSession) ? mapLeaf(layout, (n) => (n === currentSession ? name : n)) : name;
+  setCurrent(name);
   if (isMobile && sidebarOpen) { sidebarOpen = false; applySidebar(); } // close the drawer
-  showPane(name);
-  renderSidebar();
+  if (shown.includes(name)) panes.get(name)?.term.focus(); else renderLayout();
   reconcileWarm();
 }
 
 let resizeTimer;
-const onResize = () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(fitActive, 100); };
+const onResize = () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(fitAll, 100); };
 window.addEventListener('resize', onResize);
 new ResizeObserver(onResize).observe(termHost);
 
@@ -1059,8 +1233,7 @@ if (!currentSession) {
   location.replace('/'); // nothing to attach to: back to the dashboard
 } else {
   gateAtStart(api); // Sign in with publik, over the terminal, while the server's start-up gate is up
-  makePane(currentSession);
-  showPane(currentSession);
+  renderLayout();
   applySidebar();
   refreshSessions().then(reconcileWarm); // preload the recent sessions
   setInterval(refreshSessions, 3000);
