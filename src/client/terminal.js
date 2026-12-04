@@ -222,6 +222,9 @@ function makePane(name) {
   const fit = new FitAddon();
   term.loadAddon(fit);
   term.open(wrap);
+  // The scrollbar is hidden (styles.css), but xterm measures 0 as "overlay" and FitAddon still
+  // keeps 15px for it. ponytail: private field of xterm 5; xterm 6 drops the native scrollbar.
+  term._core.viewport.scrollBarWidth = 0;
   try {
     const webgl = new WebglAddon();
     webgl.onContextLoss(() => { webgl.dispose(); try { term.loadAddon(new CanvasAddon()); } catch { /* */ } });

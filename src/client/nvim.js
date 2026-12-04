@@ -87,6 +87,17 @@ const MODES_OFF = '\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?7h\x1b[?25h
 const rgb = (n) => `${(n >> 16) & 255};${(n >> 8) & 255};${n & 255}`;
 const hex = (n) => `#${n.toString(16).padStart(6, '0')}`;
 const blank = (w) => Array.from({ length: w }, () => [' ', 0]);
+// Copying: in the tmux view a yank reached the browser as tmux's OSC 52, but here no tmux
+// client is attached, so Neovim tells each Polymux UI (named by nvim_set_client_info) itself.
+// Same rule as the clipboard provider: "+ / "* yanks, or any yank with 'clipboard' unnamed*.
+const COPY_LUA = `vim.api.nvim_create_autocmd('TextYankPost', { group = vim.api.nvim_create_augroup('polymux_copy', {}), callback = function()
+  local e = vim.v.event
+  if not (e.regname == '+' or e.regname == '*' or (e.regname == '' and vim.o.clipboard:find('unnamed'))) then return end
+  local text = table.concat(e.regcontents, '\\n') .. (e.regtype == 'V' and '\\n' or '')
+  for _, c in ipairs(vim.api.nvim_list_chans()) do
+    if c.client and c.client.name == 'polymux' then vim.rpcnotify(c.id, 'polymux_copy', text) end
+  end
+end })`;
 
 export class NvimLink {
   constructor(url, term) {
@@ -111,6 +122,8 @@ export class NvimLink {
       term.reset();
       term.write(MODES_ON);
       this.call('nvim_ui_attach', [term.cols, term.rows, { rgb: true, ext_linegrid: true }]);
+      this.call('nvim_set_client_info', ['polymux', {}, 'ui', {}, {}]);
+      this.call('nvim_exec_lua', [COPY_LUA, []]);
       this.onopen?.();
     };
     ws.onmessage = (ev) => {
@@ -118,6 +131,22 @@ export class NvimLink {
       for (const m of this.dec.push(new Uint8Array(ev.data))) this.recv(m);
     };
     ws.onclose = (ev) => { this.restore(); this.readyState = WebSocket.CLOSED; this.onclose?.(ev); };
+    // xterm reports only up/down wheel motion, so sideways scrolls (trackpad, Shift+wheel) go to
+    // Neovim from here, one notch per 6 cells moved (its 'mousescroll' hor:6 default).
+    this.wheelX = 0;
+    this.onWheel = (e) => {
+      if (Math.abs(e.deltaX) <= Math.abs(e.deltaY) || this.readyState !== WebSocket.OPEN) return;
+      e.preventDefault(); e.stopPropagation(); // also keeps the browser's swipe-back off
+      const box = term.element.querySelector('.xterm-screen').getBoundingClientRect(), cw = box.width / term.cols;
+      this.wheelX += e.deltaMode ? e.deltaX * cw : e.deltaX;
+      const n = Math.trunc(this.wheelX / (cw * 6));
+      if (!n) return;
+      this.wheelX -= n * cw * 6;
+      const row = Math.max(0, Math.floor((e.clientY - box.top) / (box.height / term.rows))), col = Math.max(0, Math.floor((e.clientX - box.left) / cw));
+      for (let i = 0; i < Math.abs(n); i++) this.call('nvim_input_mouse', ['wheel', n > 0 ? 'right' : 'left', '', 0, row, col]);
+      this.fenceUp();
+    };
+    term.element?.addEventListener('wheel', this.onWheel, { capture: true, passive: false });
   }
 
   close() { this.restore(); this.readyState = WebSocket.CLOSING; this.ws.close(); }
@@ -127,6 +156,7 @@ export class NvimLink {
   restore() {
     if (this.done) return;
     this.done = true;
+    this.term.element?.removeEventListener('wheel', this.onWheel, { capture: true });
     if (this.readyState !== WebSocket.OPEN) return;
     this.term.write(MODES_OFF);
     this.term.options.theme = this.saved.theme;
@@ -215,6 +245,7 @@ export class NvimLink {
     if (m[0] === 1) { if (m[1] === this.fence) { this.fence = 0; this.drop(); this.render(); } return; }
     if (m[0] !== 2) return;
     if (m[1] === 'nvim_error_event') { console.warn('[nvim]', m[2]?.[1]); return; }
+    if (m[1] === 'polymux_copy') { navigator.clipboard?.writeText(m[2][0]).catch(() => {}); return; }
     if (m[1] !== 'redraw') return;
     for (const [name, ...calls] of m[2]) {
       const f = EVENTS[name];

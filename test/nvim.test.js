@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { spawn, spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { encode, Decoder } from '../src/client/msgpack.js';
 import { toKeys, apply, NvimLink } from '../src/client/nvim.js';
@@ -74,4 +75,22 @@ test('typing is drawn at once, then confirmed or dropped by the redraws', () => 
   redraw(['grid_cursor_goto', [1, 2, 0]], ['flush', []]); // the truth went elsewhere: drop it
   assert.equal(nv.pred.length, 0);
   assert.equal(sent.at(-1)[2], 'nvim_get_mode');
+});
+
+test('a clipboard yank in Neovim reaches the browser clipboard', { skip: spawnSync('nvim', ['--version']).error && 'no nvim' }, async () => {
+  const nvim = spawn('nvim', ['--embed', '--headless', '--clean'], { stdio: ['pipe', 'pipe', 'inherit'] });
+  globalThis.WebSocket = class { static CONNECTING = 0; static OPEN = 1; static CLOSING = 2; static CLOSED = 3; send(b) { nvim.stdin.write(b); } close() {} };
+  const copied = [];
+  Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText: async (t) => { copied.push(t); } } }, configurable: true });
+  const nv = new NvimLink('ws://x', { cols: 40, rows: 5, options: { theme: {}, cursorStyle: 'block' }, reset() {}, write() {} });
+  nvim.stdout.on('data', (b) => nv.ws.onmessage({ data: b.buffer.slice(b.byteOffset, b.byteOffset + b.length) }));
+  nv.ws.onopen();
+  const noop = 'function() end';
+  nv.call('nvim_exec_lua', [`vim.g.clipboard = { name = 'test', copy = { ['+'] = ${noop}, ['*'] = ${noop} }, paste = { ['+'] = ${noop}, ['*'] = ${noop} } }
+    vim.o.clipboard = 'unnamedplus'
+    vim.api.nvim_buf_set_lines(0, 0, -1, true, { 'one', 'two' })`, []]);
+  nv.call('nvim_command', ['normal! yy"ayjj"*yiw']); // the "a yank stays in Neovim. (nvim_input would run before the setup above)
+  for (let i = 0; i < 100 && copied.length < 2; i++) await new Promise((r) => setTimeout(r, 30));
+  nvim.kill();
+  assert.deepEqual(copied, ['one\n', 'two']);
 });

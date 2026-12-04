@@ -375,6 +375,9 @@ kbd { font-family: var(--mono); font-size: 11px; background: var(--surface); bor
 .leaf-head .lh-close { background: none; border: 0; color: inherit; padding: 0 6px; font-size: 15px; line-height: 1; cursor: pointer; }
 .leaf-head .lh-close:hover { color: #fff; background: #262626; }
 .divider { flex: 0 0 4px; background: #262626; }
+/* No terminal scrollbar: it took a column at each pane's edge. The wheel and touch still scroll. */
+.xterm .xterm-viewport { scrollbar-width: none; }
+.xterm .xterm-viewport::-webkit-scrollbar { display: none; }
 .split.row > .divider { cursor: col-resize; }
 .split.col > .divider { cursor: row-resize; }
 .divider:hover { background: var(--accent); }
