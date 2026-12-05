@@ -466,11 +466,11 @@ app.post('/api/sessions/:name/back', async (req, reply) => {
 app.get('/api/auto-continue', async () => autoPrefs());
 app.post('/api/auto-continue', async (req) => setAutoPrefs(req.body || {}));
 
-// The look, Bold (default) or Soft (FridayOS theme pack): kept here so it follows the user across devices.
+// The look, Soft (default) or Bold (FridayOS theme pack): kept here so it follows the user across devices.
 const LOOK_FILE = join(homedir(), '.claude', 'cc-deck', 'look');
-const readLook = () => readFile(LOOK_FILE, 'utf8').then((t) => (t.trim() === 'soft' ? 'soft' : 'bold'), () => 'bold');
+const readLook = () => readFile(LOOK_FILE, 'utf8').then((t) => (t.trim() === 'bold' ? 'bold' : 'soft'), () => 'soft');
 app.post('/api/look', async (req) => {
-  const look = req.body?.look === 'soft' ? 'soft' : 'bold';
+  const look = req.body?.look === 'bold' ? 'bold' : 'soft';
   await mkdir(dirname(LOOK_FILE), { recursive: true });
   await writeFile(LOOK_FILE, look);
   return { look };

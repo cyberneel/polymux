@@ -24,6 +24,7 @@ const app = document.getElementById('app');
 // Radius, font and density stay Polymux's own (Bold or Soft). Only the parent counts; frame-ancestors decides who.
 if (parent !== window) addEventListener('message', (e) => {
   const d = e.data, c = d && d.colors, el = document.documentElement, S = el.style;
+  if (e.source === parent && d && d.hub === 'hello') return hubBadge(true);
   if (e.source !== parent || !d || d.hub !== 'look' || d.v !== 1 || (d.mode !== 'light' && d.mode !== 'dark')) return;
   const M = { bg: '--bg', surface: '--surface', text: '--fg', muted: '--muted', border: '--hair', accent: '--accent' };
   el.dataset.theme = d.mode;
@@ -37,8 +38,8 @@ if (parent !== window) addEventListener('message', (e) => {
 // that device's last look until the dashboard loads once.
 function applyLook(look) {
   const el = document.documentElement;
-  if (look === 'soft') el.dataset.look = 'soft'; else delete el.dataset.look;
-  localStorage.setItem('ccdeck.look', look === 'soft' ? 'soft' : 'bold');
+  if (look === 'bold') delete el.dataset.look; else el.dataset.look = 'soft';
+  localStorage.setItem('ccdeck.look', look === 'bold' ? 'bold' : 'soft');
 }
 let view = localStorage.getItem('ccdeck.view') || 'grid'; // grid | list | group
 let tab = localStorage.getItem('ccdeck.tab') || 'active'; // active | history | usage
@@ -155,6 +156,15 @@ function fmtAbsTime(ms) {
 function isLive(s) {
   const cmd = s.paneCommand || '';
   return !!s.liveSessionId || /node|claude/i.test(cmd) || (s.lastActivity && Date.now() - s.lastActivity < 15000);
+}
+// Inside the FridayOS hub: the rail shows how many sessions need you. Posted when it changes, and again when the
+// hub says hello (it may have loaded after us).
+let hubSent = -1;
+function hubBadge(force) {
+  if (parent === window || (!sessionsLoaded && !force)) return;
+  const n = sessions.filter((s) => statusOf(s).cls === 'attn').length;
+  if (n !== hubSent || force) parent.postMessage({ hub: 'badge', n }, '*');
+  hubSent = n;
 }
 // Derive a friendly status from Claude's reported state (claude agents --json).
 function statusOf(s) {
@@ -614,6 +624,7 @@ async function refresh() {
     waiting = { queued, max };
     sessionsLoaded = true;
     sessionsFail = null;
+    hubBadge();
   } catch (e) {
     sessionsFail = { since: sessionsFail?.since || Date.now(), msg: e.message };
   }
