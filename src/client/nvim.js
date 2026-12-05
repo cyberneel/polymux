@@ -100,6 +100,14 @@ vim.api.nvim_create_autocmd('TextYankPost', { group = vim.api.nvim_create_augrou
     if c.client and c.client.name == 'polymux' then vim.rpcnotify(c.id, 'polymux_copy', text) end
   end
 end })`;
+// Neovim draws at the smallest attached UI's size, so a second Polymux view of the session (another
+// tab or device) would pin this one to its size. As with tmux's window-size latest, the view in use
+// owns Neovim: attaching tells the other Polymux views to let go (nvim_ui_detach), and they take it
+// back when their window gets the focus or on their next key or click.
+// Each view ignores its own yield by its token (nvim_get_chan_info(0) isn't the caller in exec_lua).
+const YIELD_LUA = `for _, c in ipairs(vim.api.nvim_list_chans()) do
+  if c.client and c.client.name == 'polymux' then vim.rpcnotify(c.id, 'polymux_yield', ...) end
+end`;
 
 export class NvimLink {
   constructor(url, term) {
@@ -116,6 +124,7 @@ export class NvimLink {
     this.pred = []; this.prow = null; // predictions, and their row as drawn
     this.fence = 0; // blind (no guessing) while a fence request is out: its id, else 0
     this.id = 0;
+    this.tok = Math.random().toString(36).slice(2);
     this.net = []; this.key = []; this.probing = null; this.keyAt = -Infinity; // the latency readout's samples
     const ws = this.ws = new WebSocket(url);
     ws.binaryType = 'arraybuffer';
@@ -124,7 +133,7 @@ export class NvimLink {
       this.readyState = WebSocket.OPEN;
       term.reset();
       term.write(MODES_ON);
-      this.call('nvim_ui_attach', [term.cols, term.rows, { rgb: true, ext_linegrid: true }]);
+      if (this.seen()) this.attach(); else this.yielded();
       this.call('nvim_set_client_info', ['polymux', {}, 'ui', {}, {}]);
       this.call('nvim_exec_lua', [ATTACH_LUA, []]);
       this.onopen?.();
@@ -138,7 +147,7 @@ export class NvimLink {
     // Neovim from here, one notch per 6 cells moved (its 'mousescroll' hor:6 default).
     this.wheelX = 0;
     this.onWheel = (e) => {
-      if (Math.abs(e.deltaX) <= Math.abs(e.deltaY) || this.readyState !== WebSocket.OPEN) return;
+      if (Math.abs(e.deltaX) <= Math.abs(e.deltaY) || this.readyState !== WebSocket.OPEN || this.detached) return;
       e.preventDefault(); e.stopPropagation(); // also keeps the browser's swipe-back off
       const box = term.element.querySelector('.xterm-screen').getBoundingClientRect(), cw = box.width / term.cols;
       this.wheelX += e.deltaMode ? e.deltaX * cw : e.deltaX;
@@ -150,6 +159,22 @@ export class NvimLink {
       this.fenceUp();
     };
     term.element?.addEventListener('wheel', this.onWheel, { capture: true, passive: false });
+    this.onFocus = () => { if (this.detached && this.readyState === WebSocket.OPEN && this.seen()) this.attach(); };
+    globalThis.addEventListener?.('focus', this.onFocus);
+  }
+
+  // In use here: the page has the focus and this pane is on screen (not a hidden warm pane).
+  seen() { return (globalThis.document?.hasFocus?.() ?? true) && (this.term.element?.offsetWidth ?? 1) > 0; }
+  attach() {
+    this.detached = false;
+    if (this.sized) this.ws.send(this.sized); // tmux follows the view in use too
+    this.call('nvim_ui_attach', [this.term.cols, this.term.rows, { rgb: true, ext_linegrid: true }]);
+    this.call('nvim_exec_lua', [YIELD_LUA, [this.tok]]);
+  }
+  yielded() {
+    this.detached = true;
+    this.pred = []; this.prow = null;
+    this.term.write(`\x1b[${this.term.rows};1H\x1b[0;7m Neovim is in use in another view. Click or press a key to use it here. \x1b[0m\x1b[K`);
   }
 
   close() { this.restore(); this.readyState = WebSocket.CLOSING; this.ws.close(); }
@@ -160,6 +185,7 @@ export class NvimLink {
     if (this.done) return;
     this.done = true;
     this.term.element?.removeEventListener('wheel', this.onWheel, { capture: true });
+    globalThis.removeEventListener?.('focus', this.onFocus);
     if (this.readyState !== WebSocket.OPEN) return;
     this.term.write(MODES_OFF);
     this.term.options.theme = this.saved.theme;
@@ -191,9 +217,14 @@ export class NvimLink {
     if (d[0] === '{') {
       try {
         const o = JSON.parse(d);
-        if (o.type === 'resize') { this.ws.send(d); this.call('nvim_ui_try_resize', [o.cols, o.rows]); return; } // text frame: the server sizes tmux too
+        if (o.type === 'resize') { // text frame: the server sizes tmux too
+          this.sized = d;
+          if (!this.detached) { this.ws.send(d); this.call('nvim_ui_try_resize', [o.cols, o.rows]); } else if (o.active && this.seen()) this.attach();
+          return;
+        }
       } catch { /* a typed { */ }
     }
+    if (this.detached) { this.attach(); if (!d.startsWith('\x1b[200~')) return; } // a key or click only takes over: the screen here is stale
     if (d.startsWith('\x1b[200~')) { this.call('nvim_paste', [d.slice(6).replace(/\x1b\[201~$/, ''), true, -1]); this.fenceUp(); return; }
     if (d.startsWith('\x1b[<')) { this.mouse(d); this.fenceUp(); return; }
     const keys = toKeys(d);
@@ -267,8 +298,9 @@ export class NvimLink {
     }
     if (m[0] !== 2) return;
     if (m[1] === 'nvim_error_event') { console.warn('[nvim]', m[2]?.[1]); return; }
+    if (m[1] === 'polymux_yield') { if (!this.detached && m[2][0] !== this.tok) { this.call('nvim_ui_detach', []); this.yielded(); } return; }
     if (m[1] === 'polymux_copy') { navigator.clipboard?.writeText(m[2][0]).catch(() => {}); return; }
-    if (m[1] !== 'redraw') return;
+    if (m[1] !== 'redraw' || this.detached) return; // let go: the notice stays, and taking over brings a full redraw
     for (const [name, ...calls] of m[2]) {
       const f = EVENTS[name];
       if (f) for (const a of calls) f.apply(this, a);

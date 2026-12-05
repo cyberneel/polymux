@@ -1,5 +1,8 @@
 import { test } from 'node:test';
 import { spawn, spawnSync } from 'node:child_process';
+import { connect } from 'node:net';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 import { encode, Decoder } from '../src/client/msgpack.js';
 import { toKeys, apply, NvimLink } from '../src/client/nvim.js';
@@ -116,4 +119,30 @@ test('a clipboard yank in Neovim reaches the browser clipboard', { skip: spawnSy
   for (let i = 0; i < 100 && copied.length < 2; i++) await new Promise((r) => setTimeout(r, 30));
   nvim.kill();
   assert.deepEqual(copied, ['one\n', 'two']);
+});
+
+test('two views of one Neovim: the one in use owns its size, the other lets go', { skip: spawnSync('nvim', ['--version']).error && 'no nvim' }, async (t) => {
+  const sock = `${mkdtempSync(`${tmpdir()}/pmx-`)}/nvim.sock`;
+  const nvim = spawn('nvim', ['--embed', '--headless', '--clean', '--listen', sock], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const wait = async (f) => { for (let i = 0; i < 100 && !f(); i++) await new Promise((r) => setTimeout(r, 30)); };
+  const uis = () => JSON.parse(spawnSync('nvim', ['--headless', '--clean', '--server', sock, '--remote-expr', 'json_encode(map(nvim_list_uis(), "v:val.width"))'], { encoding: 'utf8' }).stdout);
+  await wait(() => spawnSync('test', ['-S', sock]).status === 0);
+  const pipes = { 'ws://a': nvim.stdin, 'ws://b': connect(sock) };
+  t.after(() => { pipes['ws://b'].destroy(); nvim.kill(); });
+  globalThis.WebSocket = class { static CONNECTING = 0; static OPEN = 1; static CLOSING = 2; static CLOSED = 3; constructor(url) { this.out = pipes[url]; } send(b) { if (typeof b !== 'string') this.out.write(b); } close() {} };
+  const view = (url, cols, src) => {
+    const nv = new NvimLink(url, { cols, rows: 5, options: { theme: {}, cursorStyle: 'block' }, reset() {}, write() {} });
+    src.on('data', (b) => nv.ws.onmessage({ data: b.buffer.slice(b.byteOffset, b.byteOffset + b.length) }));
+    nv.ws.onopen();
+    return nv;
+  };
+  const a = view('ws://a', 60, nvim.stdout);
+  await wait(() => uis().length === 1);
+  const b = view('ws://b', 30, pipes['ws://b']);
+  await wait(() => a.detached);
+  assert.equal(b.detached, false);
+  assert.deepEqual(uis(), [30]); // only B is attached: A no longer pins Neovim's width
+  a.send('j'); // a key in A takes Neovim back (and is swallowed: A's screen was stale)
+  await wait(() => b.detached);
+  assert.deepEqual(uis(), [60]);
 });
