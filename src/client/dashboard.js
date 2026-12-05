@@ -12,6 +12,7 @@ import { openNotes } from './notes.js';
 import { fetchBurn, renderBurnPill, openBurnPopover } from './burnpill.js';
 import { openHelp, maybeShowIntro } from './help.js';
 import { gateAtStart } from './publikgate.js';
+import { installPalette } from './palette.js';
 
 // Inject shared styles.
 const styleEl = document.createElement('style');
@@ -409,6 +410,15 @@ function render() {
 
   renderBody();
 }
+
+const click = (sel) => () => document.querySelector(sel)?.click();
+installPalette(async () => [
+  ...sessions.map((s) => ({ label: s.title, meta: s.dir, run: () => { location.href = `/terminal.html?session=${encodeURIComponent(s.name)}`; } })),
+  { label: 'New Deep Session', run: click('#new-btn') },
+  ...['active', 'history', 'usage', 'files'].map((t) => ({ label: `Go to ${t[0].toUpperCase()}${t.slice(1)}`, run: click(`.tabs button[data-tab="${t}"]`) })),
+  { label: 'Switch light or dark mode', run: click('#theme-btn') },
+  { label: 'Help', run: openHelp },
+]);
 
 function renderStats() {
   const el = document.getElementById('stats');

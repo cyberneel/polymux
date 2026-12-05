@@ -635,6 +635,9 @@ body:has(#update-toast) #update-howto { bottom: 88px; } /* both update notices: 
 .seed-group { font-size: 13px; font-weight: 500; color: var(--muted); padding: 7px 10px 3px; position: sticky; top: 0; background: var(--bg); }
 .seed-item { display: flex; align-items: center; gap: 9px; padding: 7px 10px; cursor: pointer; }
 .seed-item:hover { background: var(--surface); }
+.seed-item.on { background: var(--surface); box-shadow: inset 2px 0 var(--accent); }
+.palette input { margin-bottom: 6px; }
+.palette .seed-list { max-height: min(50vh, 360px); }
 .seed-item input { width: auto; margin: 0; flex: 0 0 auto; }
 .seed-item-main { display: flex; flex-direction: column; min-width: 0; }
 .seed-item-title { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

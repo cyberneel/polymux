@@ -13,6 +13,7 @@ import { gateAtStart } from './publikgate.js';
 import { pickFiles, sendFiles, toast } from './upload.js';
 import { fetchBurn, renderBurnPill, openBurnPopover } from './burnpill.js';
 import { NvimLink } from './nvim.js';
+import { installPalette } from './palette.js';
 
 const styleEl = document.createElement('style');
 styleEl.textContent = css;
@@ -586,6 +587,15 @@ document.getElementById('tb-theme').addEventListener('click', () => {
   el.dataset.theme = dark ? 'light' : 'dark';
   localStorage.setItem('ccdeck.theme', el.dataset.theme);
 });
+
+installPalette(async () => [
+  ...groupedSessions().map((s, i) => ({ label: s.title || s.name, meta: s.dir, keys: i < 9 ? `Alt+${i + 1}` : '', run: () => switchTo(s.name) })),
+  { label: 'New Deep Session', run: openNewModal },
+  { label: 'Resume a Deep Session', run: openResumeModal },
+  { label: 'Go to the dashboard', run: () => { location.href = '/'; } },
+  { label: 'Show or hide the sidebar', run: () => document.getElementById('sb-toggle').click() },
+  { label: 'Switch light or dark mode', run: () => document.getElementById('tb-theme').click() },
+]);
 
 // Resume a past session: filterable list of on-disk sessions (History) → resume.
 async function openResumeModal() {
