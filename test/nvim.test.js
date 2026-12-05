@@ -77,6 +77,29 @@ test('typing is drawn at once, then confirmed or dropped by the redraws', () => 
   assert.equal(sent.at(-1)[2], 'nvim_get_mode');
 });
 
+test('the latency readout times idle probes and blind keys apart', () => {
+  const sent = [];
+  globalThis.WebSocket = class { static CONNECTING = 0; static OPEN = 1; static CLOSING = 2; static CLOSED = 3; send(b) { sent.push(new Decoder().push(b)[0]); } close() {} };
+  const nv = new NvimLink('ws://x', { cols: 20, rows: 3, options: { theme: {}, cursorStyle: 'block' }, reset() {}, write() {} });
+  nv.ws.onopen();
+  const reply = (id) => nv.ws.onmessage({ data: encode([1, id, null, { mode: 'n' }]).buffer });
+  assert.equal(nv.latency(), '');
+  nv.probe();
+  const probe = sent.at(-1);
+  assert.equal(probe[2], 'nvim_get_mode');
+  nv.probe();
+  assert.equal(sent.at(-1), probe); // one probe out at a time
+  reply(probe[1]);
+  assert.match(nv.latency(), /^ · net \d+ms$/);
+  nv.send('j'); // a blind key: its fence is the "key" sample
+  const fence = sent.at(-1);
+  nv.probe();
+  assert.equal(sent.at(-1), fence); // no idle probe right after a key
+  reply(fence[1]);
+  assert.match(nv.latency(), /^ · net \d+ms · key \d+ms$/);
+  assert.equal(nv.fence, 0);
+});
+
 test('a clipboard yank in Neovim reaches the browser clipboard', { skip: spawnSync('nvim', ['--version']).error && 'no nvim' }, async () => {
   const nvim = spawn('nvim', ['--embed', '--headless', '--clean'], { stdio: ['pipe', 'pipe', 'inherit'] });
   globalThis.WebSocket = class { static CONNECTING = 0; static OPEN = 1; static CLOSING = 2; static CLOSED = 3; send(b) { nvim.stdin.write(b); } close() {} };

@@ -137,7 +137,10 @@ function renderConn() {
   const p = panes.get(currentSession);
   if (!p) return;
   if (p.ended) return setStatus('', 'closed', 'This Deep Session has ended');
-  if (p.ws?.readyState === WebSocket.OPEN) return setStatus(scrollMode === 'fast' ? 'connected, fast' : 'connected', 'connected');
+  if (p.ws?.readyState === WebSocket.OPEN) {
+    p.ws.probe?.(); // the Neovim view's latency readout, sampled on this 1s ticker
+    return setStatus(`${scrollMode === 'fast' ? 'connected, fast' : 'connected'}${p.ws.latency?.() || ''}`, 'connected');
+  }
   const s = Math.floor((Date.now() - (p.since ||= Date.now())) / 1000);
   if (s >= 30) return setStatus('', 'closed', `Can't reach Polymux<button data-retry>Retry</button>`);
   const word = s >= 10 ? 'Still connecting…' : p.lost ? 'Reconnecting…' : 'Connecting…';

@@ -116,6 +116,7 @@ export class NvimLink {
     this.pred = []; this.prow = null; // predictions, and their row as drawn
     this.fence = 0; // blind (no guessing) while a fence request is out: its id, else 0
     this.id = 0;
+    this.net = []; this.key = []; this.probing = null; this.keyAt = -Infinity; // the latency readout's samples
     const ws = this.ws = new WebSocket(url);
     ws.binaryType = 'arraybuffer';
     ws.onopen = () => {
@@ -169,10 +170,24 @@ export class NvimLink {
   // nvim_get_mode is answered once the input sent before it is done and, when nvim is idle, after
   // the flush that shows it (state.c flushes before running queued requests). So the reply ends
   // the blind spell: drop what's left of the guesses and draw the truth.
-  fenceUp() { this.fence = ++this.id; this.ws.send(encode([0, this.id, 'nvim_get_mode', []])); }
+  fenceUp() { this.fence = ++this.id; this.fenceAt = performance.now(); this.ws.send(encode([0, this.id, 'nvim_get_mode', []])); }
+
+  // The status line's latency readout. "net" times an nvim_get_mode sent while Neovim is idle
+  // (nothing blind out, no key for a second), which it answers in well under a millisecond: the
+  // network round trip. "key" times each blind key's fence: network plus Neovim's work for the key.
+  probe() {
+    if (this.readyState !== WebSocket.OPEN || this.fence || this.probing || performance.now() - this.keyAt < 1000) return;
+    this.probing = { id: ++this.id, t: performance.now() };
+    this.ws.send(encode([0, this.id, 'nvim_get_mode', []]));
+  }
+  latency() {
+    const med = (a) => Math.round([...a].sort((x, y) => x - y)[a.length >> 1]);
+    return (this.net.length ? ` · net ${med(this.net)}ms` : '') + (this.key.length ? ` · key ${med(this.key)}ms` : '');
+  }
 
   send(d) {
     if (this.readyState !== WebSocket.OPEN || !d) return;
+    this.keyAt = performance.now();
     if (d[0] === '{') {
       try {
         const o = JSON.parse(d);
@@ -244,7 +259,12 @@ export class NvimLink {
   }
 
   recv(m) {
-    if (m[0] === 1) { if (m[1] === this.fence) { this.fence = 0; this.drop(); this.render(); } return; }
+    if (m[0] === 1) {
+      const add = (a, t) => { a.push(performance.now() - t); if (a.length > 9) a.shift(); }; // median of the last 9
+      if (m[1] === this.probing?.id) { add(this.net, this.probing.t); this.probing = null; }
+      if (m[1] === this.fence) { add(this.key, this.fenceAt); this.fence = 0; this.drop(); this.render(); }
+      return;
+    }
     if (m[0] !== 2) return;
     if (m[1] === 'nvim_error_event') { console.warn('[nvim]', m[2]?.[1]); return; }
     if (m[1] === 'polymux_copy') { navigator.clipboard?.writeText(m[2][0]).catch(() => {}); return; }
