@@ -68,7 +68,7 @@ document.body.innerHTML = `
         <button id="notes-btn" class="icon" title="Updates from outside chats" style="display:none"></button>
         <button id="burn-btn" class="burn-pill" title="Usage limits (ccburn)" style="display:none"></button>
         <button id="upload-btn" class="icon" title="Send files or a folder to this Deep Session">Upload</button>
-        <button id="tb-theme" class="icon" title="Switch light or dark mode" aria-label="Switch light or dark mode"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg></button>
+        <button id="tb-theme" class="icon" title="Switch light or dark mode" aria-label="Switch light or dark mode"><svg data-wiggle="tilt" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg></button>
         <button id="reload-btn" class="icon" title="Reload app">Reload</button>
         <button id="scroll-toggle" class="icon" title="Scroll mode. tmux keeps full history; Fast scrolls locally and smoothly."></button>
         <span class="status" id="status" role="status"></span>

@@ -10,6 +10,9 @@ export function toast(msg, { kind, action, onAction, ms } = {}) {
   const t = document.createElement('div');
   t.className = 'toast' + (err ? ' err' : '');
   t.setAttribute('role', err ? 'alert' : 'status');
+  // Feedback you can see (task-800): done draws a check, an error shakes.
+  const mark = err ? ['shake', 'M8 4v5M8 12v.01'] : kind === 'ok' ? ['draw', 'M3.5 8.5l3 3 6-7'] : null;
+  if (mark) t.insertAdjacentHTML('beforeend', `<svg class="ti wiggle-now" data-wiggle="${mark[0]}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${mark[1]}"/></svg>`);
   t.append(msg);
   const close = () => { if (shown === t) shown = null; t.classList.add('out'); setTimeout(() => t.remove(), 220); };
   const btn = (cls, label, fn) => {

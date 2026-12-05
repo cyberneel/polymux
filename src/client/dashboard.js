@@ -272,7 +272,7 @@ function render() {
       <button class="primary" id="new-btn" title="New Deep Session">${matchMedia('(max-width: 700px)').matches ? 'New' : 'New Deep Session'}</button>
       <button id="snapshot-btn" class="icon" title="Snapshot Deep Sessions (restore after a reboot)">Snapshot<span class="snap-age" id="snap-age"></span></button>
       <button id="storage-btn" class="icon" title="Storage &amp; cleanup">Storage</button>
-      <button id="theme-btn" class="icon" title="Switch light or dark mode" aria-label="Switch light or dark mode"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg></button>
+      <button id="theme-btn" class="icon" title="Switch light or dark mode" aria-label="Switch light or dark mode"><svg data-wiggle="tilt" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg></button>
       <button id="look-btn" class="icon" title="Switch between the Bold and Soft look">Look</button>
       <button id="help-btn" class="icon help-btn">Help</button>
       <button id="reload-btn" class="icon" title="Reload app">Reload</button>

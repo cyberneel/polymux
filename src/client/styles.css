@@ -462,7 +462,23 @@ kbd { font-family: var(--mono); font-size: 11px; background: var(--surface); bor
 .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); width: max-content; background: var(--bg); border: 1px solid var(--line); border-radius: var(--r); padding: 12px 18px;font-size: 13px; z-index: 200; max-width: calc(100vw - 32px); text-align: center; animation: toast-in var(--dur-2) var(--ease-out); transition: opacity var(--dur-2); }
 .toast.out { opacity: 0; }
 body:has(#update-toast) #update-howto { bottom: 88px; } /* both update notices: stack, never overlap */
-.toast.err::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 8px; border-radius: 50%; background: var(--red); vertical-align: middle; }
+.toast .ti { width: 15px; height: 15px; margin-right: 8px; vertical-align: -3px; color: var(--green); }
+.toast.err .ti { color: var(--red); }
+
+/* Wiggle (task-800): our own icon motion, after jiggicons' idea, none of its icons; the same set as
+   indrajaal's. An icon springs when its button is hovered or keyboard-focused; `.wiggle-now` plays
+   it once on appear, for feedback. Reduced motion stops it, leaving the icon at rest. */
+[data-wiggle] { transform-box: fill-box; transform-origin: center; }
+@media (hover: hover) { :is(button, a):hover [data-wiggle] { animation: var(--wiggle) 560ms var(--ease-out) both; } }
+:is(button, a):focus-visible [data-wiggle], .wiggle-now { animation: var(--wiggle) 560ms var(--ease-out) both; }
+[data-wiggle="tilt"] { --wiggle: wg-tilt; }
+[data-wiggle="shake"] { --wiggle: wg-shake; }
+[data-wiggle="draw"] { --wiggle: wg-pop; }
+[data-wiggle="draw"] path { stroke-dasharray: 24; animation: wg-draw 420ms 80ms var(--ease-out) both; }
+@keyframes wg-tilt { 25% { transform: rotate(-14deg); } 50% { transform: rotate(9deg); } 75% { transform: rotate(-4deg); } }
+@keyframes wg-pop { 35% { transform: scale(1.2); } 60% { transform: scale(0.92); } 80% { transform: scale(1.04); } }
+@keyframes wg-shake { 20%, 60% { transform: translateX(-3px); } 40%, 80% { transform: translateX(3px); } }
+@keyframes wg-draw { from { stroke-dashoffset: 24; } to { stroke-dashoffset: 0; } }
 .toast .ta { margin-left: 10px; padding: 4px 12px; font-size: 12.5px; }
 .toast .tx { margin-left: 6px; padding: 2px 8px; border: none; background: transparent; color: var(--muted); }
 
