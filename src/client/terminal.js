@@ -204,13 +204,14 @@ const without = (n, name) => {
 let layout = currentSession;
 if (!isMobile && currentSession) {
   try {
-    // The saved arrangement comes back, with this session in the pane that had focus.
-    const saved = JSON.parse(localStorage.getItem('ccdeck.layout') || 'null');
+    // The saved arrangement comes back, with this session in the pane that had focus. Per tab
+    // (sessionStorage, kept across reloads): another Polymux tab doesn't pick up this one's panes.
+    const saved = JSON.parse(sessionStorage.getItem('ccdeck.layout') || 'null');
     const tree = saved && (leaves(saved.tree).includes(currentSession) ? saved.tree : mapLeaf(saved.tree, (n) => (n === saved.focus ? currentSession : n)));
     if (tree && leaves(tree).includes(currentSession)) layout = tree;
   } catch { /* none saved, or garbled */ }
 }
-const saveLayout = () => { if (!isMobile) try { localStorage.setItem('ccdeck.layout', JSON.stringify({ tree: layout, focus: currentSession })); } catch { /* */ } };
+const saveLayout = () => { if (!isMobile) try { sessionStorage.setItem('ccdeck.layout', JSON.stringify({ tree: layout, focus: currentSession })); } catch { /* */ } };
 const park = document.createElement('div'); // hidden warm panes wait here
 park.hidden = true;
 const layEl = document.createElement('div');
