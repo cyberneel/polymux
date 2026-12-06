@@ -23,9 +23,18 @@ const app = document.getElementById('app');
 // Inside the FridayOS hub: the hub passes on Friday's look (LookMsg v1, friday design 4.4). Its mode holds for this
 // page only (the saved pick stays); its colours apply when the user has their own palette, over either look.
 // Radius, font and density stay Polymux's own (Bold or Soft). Only the parent counts; frame-ancestors decides who.
+let hubAt = '', hubNavWas = ''; // the hub that said hello, and the rail list it last got
 if (parent !== window) addEventListener('message', (e) => {
   const d = e.data, c = d && d.colors, el = document.documentElement, S = el.style;
-  if (e.source === parent && d && d.hub === 'hello') return hubBadge(true);
+  if (e.source === parent && d && d.hub === 'hello') {
+    hubAt = e.origin;
+    el.toggleAttribute('data-hubnav', !!d.nav);
+    hubNavWas = '';
+    hubNav();
+    return hubBadge(true);
+  }
+  if (e.source === parent && d && d.hub === 'go' && e.origin === hubAt)
+    return app.querySelector(d.id === 'new' ? '#new-btn' : `.tabs button[data-tab="${CSS.escape(String(d.id))}"]`)?.click();
   if (e.source !== parent || !d || d.hub !== 'look' || d.v !== 1 || (d.mode !== 'light' && d.mode !== 'dark')) return;
   const M = { bg: '--bg', surface: '--surface', text: '--fg', muted: '--muted', border: '--hair', accent: '--accent' };
   el.dataset.theme = d.mode;
@@ -166,6 +175,23 @@ function hubBadge(force) {
   const n = sessions.filter((s) => statusOf(s).cls === 'attn').length;
   if (n !== hubSent || force) parent.postMessage({ hub: 'badge', n }, '*');
   hubSent = n;
+}
+// ...and on a wide screen the hub's rail takes the tabs and New (task-819); the topbar drops its own (styles.css).
+const HUB_ICON = {
+  active: 'M4 6l5 6-5 6M12 18h8',
+  history: 'M3.5 12a8.5 8.5 0 1 0 2.5-6L3.5 8.5M3.5 3.5v5h5M12 7.5V12l3 2',
+  usage: 'M5 20v-8M12 20V4M19 20v-5',
+  files: 'M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z',
+  new: 'M12 5v14M5 12h14',
+};
+function hubNav() {
+  if (!hubAt || !document.documentElement.hasAttribute('data-hubnav')) return;
+  const items = [...app.querySelectorAll('.tabs button[data-tab]')]
+    .map((b) => ({ id: b.dataset.tab, label: b.textContent, on: b.dataset.tab === tab }))
+    .concat({ id: 'new', label: 'New Deep Session', on: false })
+    .map((it) => ({ ...it, icon: `<svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${HUB_ICON[it.id]}"/></svg>` }));
+  const s = JSON.stringify(items);
+  if (s !== hubNavWas) { hubNavWas = s; parent.postMessage({ hub: 'nav', items }, hubAt); }
 }
 // Derive a friendly status from Claude's reported state (claude agents --json).
 function statusOf(s) {
@@ -409,6 +435,7 @@ function render() {
   });
 
   renderBody();
+  hubNav();
 }
 
 const click = (sel) => () => document.querySelector(sel)?.click();

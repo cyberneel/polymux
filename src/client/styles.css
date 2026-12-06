@@ -127,6 +127,8 @@ input, textarea {
 .brand .dot { width: 9px; height: 9px;background: var(--accent);}
 .spacer { flex: 1; }
 .menu-btn { display: none; } /* hamburger — mobile only (see media query) */
+/* Inside the FridayOS hub on a wide screen, the hub's rail has the tabs (dashboard.js hubNav). */
+html[data-hubnav] .toggle.tabs, html[data-hubnav] .menu-btn { display: none; }
 /* Tabs: text, with a 2px fg underline on the active one. */
 .toggle { display: flex; gap: 2px; }
 .toggle button { border: none; border-radius: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); }
