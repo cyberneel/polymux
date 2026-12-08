@@ -249,6 +249,11 @@ app.post('/api/creds/sync', async (req, reply) => {
   const theirs = req.body?.mtimes;
   if (!theirs || typeof theirs !== 'object') return reply.code(400).send({ error: 'no mtimes' });
   await setFridayLink(req.body?.friday).catch(() => {});
+  // The user's own Friday palette (task-832), or null on a preset: the pages paint it outside the hub.
+  if (req.body?.look?.v === 1) {
+    const t = JSON.stringify(req.body.look.colors ?? null);
+    if (t !== await readFile(OWN_LOOK, 'utf8').catch(() => '')) await mkdir(dirname(OWN_LOOK), { recursive: true }).then(() => writeFile(OWN_LOOK, t)).catch(() => {});
+  }
   for (const rel of Array.isArray(req.body?.remove) ? req.body.remove : []) {
     const dest = credDest(rel);
     if (dest && !(rel in theirs)) await rm(dest, { force: true });
@@ -468,6 +473,7 @@ app.post('/api/auto-continue', async (req) => setAutoPrefs(req.body || {}));
 
 // The look, Soft (default) or Bold (FridayOS theme pack): kept here so it follows the user across devices.
 const LOOK_FILE = join(homedir(), '.claude', 'cc-deck', 'look');
+const OWN_LOOK = join(homedir(), '.claude', 'cc-deck', 'own-look.json');
 const readLook = () => readFile(LOOK_FILE, 'utf8').then((t) => (t.trim() === 'bold' ? 'bold' : 'soft'), () => 'soft');
 app.post('/api/look', async (req) => {
   const look = req.body?.look === 'bold' ? 'bold' : 'soft';
@@ -858,7 +864,7 @@ app.post('/api/fs', async (req, reply) => {
 });
 
 app.get('/api/config', async () => {
-  return { look: await readLook(), roots: config.roots, launchCommand: config.launchCommand, home: process.env.HOME || '', providers: await Promise.all((await availableProviders()).map(async (p) => ({ ...p, signin: await signin(p.kind) }))), account_url: config.accountUrl };
+  return { look: await readLook(), ownLook: await readFile(OWN_LOOK, 'utf8').then(JSON.parse, () => null), roots: config.roots, launchCommand: config.launchCommand, home: process.env.HOME || '', providers: await Promise.all((await availableProviders()).map(async (p) => ({ ...p, signin: await signin(p.kind) }))), account_url: config.accountUrl };
 });
 
 // Build version = the client bundle's mtime. The UI polls this and offers a

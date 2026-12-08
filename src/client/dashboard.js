@@ -24,6 +24,7 @@ const app = document.getElementById('app');
 // page only (the saved pick stays); its colours apply when the user has their own palette, over either look.
 // Radius, font and density stay Polymux's own (Bold or Soft). Only the parent counts; frame-ancestors decides who.
 let hubAt = '', hubNavWas = ''; // the hub that said hello, and the rail list it last got
+const LOOK_VARS = { bg: '--bg', surface: '--surface', text: '--fg', muted: '--muted', border: '--hair', accent: '--accent' };
 if (parent !== window) addEventListener('message', (e) => {
   const d = e.data, c = d && d.colors, el = document.documentElement, S = el.style;
   if (e.source === parent && d && d.hub === 'hello') {
@@ -36,7 +37,7 @@ if (parent !== window) addEventListener('message', (e) => {
   if (e.source === parent && d && d.hub === 'go' && e.origin === hubAt)
     return app.querySelector(d.id === 'new' ? '#new-btn' : `.tabs button[data-tab="${CSS.escape(String(d.id))}"]`)?.click();
   if (e.source !== parent || !d || d.hub !== 'look' || d.v !== 1 || (d.mode !== 'light' && d.mode !== 'dark')) return;
-  const M = { bg: '--bg', surface: '--surface', text: '--fg', muted: '--muted', border: '--hair', accent: '--accent' };
+  const M = LOOK_VARS;
   el.dataset.theme = d.mode;
   Object.values(M).concat('--look-accent').forEach((v) => S.removeProperty(v));
   if (c && Object.keys(M).every((k) => /^#[0-9a-f]{6}$/i.test(c[k]))) for (const k in M) S.setProperty(M[k], c[k]);
@@ -50,6 +51,20 @@ function applyLook(look) {
   const el = document.documentElement;
   if (look === 'bold') delete el.dataset.look; else el.dataset.look = 'soft';
   localStorage.setItem('ccdeck.look', look === 'bold' ? 'bold' : 'soft');
+}
+// Outside the hub: the user's own Friday palette (task-832), pushed here with Friday's cred sync. Cached as CSS
+// so the page heads paint it before the first frame; inside the hub its message does this instead.
+function paintOwn(c) {
+  if (parent !== window) return;
+  const ok = (p) => p && Object.keys(LOOK_VARS).every((k) => /^#[0-9a-f]{6}$/i.test(p[k]));
+  const decl = (p) => Object.entries(LOOK_VARS).map(([k, v]) => `${v}:${p[k]}!important`).concat(`--look-accent:${c.dark.accent}!important`).join(';');
+  const css = ok(c?.light) && ok(c?.dark)
+    ? `:root{${decl(c.light)}}:root[data-theme=dark]{${decl(c.dark)}}@media (prefers-color-scheme:dark){:root:not([data-theme=light]){${decl(c.dark)}}}` : '';
+  localStorage.setItem('ccdeck.owncss', css);
+  let s = document.getElementById('own-look');
+  if (!css) return s?.remove();
+  s ??= document.head.appendChild(Object.assign(document.createElement('style'), { id: 'own-look' }));
+  s.textContent = css;
 }
 let view = localStorage.getItem('ccdeck.view') || 'grid'; // grid | list | group
 let tab = localStorage.getItem('ccdeck.tab') || 'active'; // active | history | usage
@@ -1023,6 +1038,7 @@ const signedIn = gateAtStart(api); // Sign in with publik, over the deck, while 
 (async () => {
   try { cfg = await api('/api/config'); } catch { /* defaults */ }
   if (cfg.look) applyLook(cfg.look);
+  if ('ownLook' in cfg) paintOwn(cfg.ownLook);
   render(); // Active shows a skeleton until the first refresh lands
   loadSteps(() => { if (!sessionsLoaded && tab === 'active') renderBody(); });
   refreshHistory(); // populate the "Past sessions" stat + history tab data
