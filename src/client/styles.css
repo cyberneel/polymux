@@ -71,6 +71,7 @@ html, body {
   overflow-x: hidden;
   -webkit-tap-highlight-color: transparent;
 }
+html[data-clear], html[data-clear] body { background: transparent; } /* over the hub's wallpaper (task-831) */
 
 a { color: var(--fg); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 a:hover { text-decoration-thickness: 2px; }

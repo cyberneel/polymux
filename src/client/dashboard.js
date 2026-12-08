@@ -39,6 +39,7 @@ if (parent !== window) addEventListener('message', (e) => {
   if (e.source !== parent || !d || d.hub !== 'look' || d.v !== 1 || (d.mode !== 'light' && d.mode !== 'dark')) return;
   const M = LOOK_VARS;
   el.dataset.theme = d.mode;
+  el.toggleAttribute('data-clear', !!d.wallpaper); // the hub paints Friday's wallpaper behind every app (task-831)
   Object.values(M).concat('--look-accent').forEach((v) => S.removeProperty(v));
   if (c && Object.keys(M).every((k) => /^#[0-9a-f]{6}$/i.test(c[k]))) for (const k in M) S.setProperty(M[k], c[k]);
   if (S.getPropertyValue('--accent')) S.setProperty('--look-accent', c.accent); // Bold's black top bar too
