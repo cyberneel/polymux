@@ -17,7 +17,9 @@ const SECTIONS = [
     <ul>
       <li><b>Directory</b> is where the CLI runs. Browse to it or create a folder inline; it must be under an
         allowed root.</li>
-      <li><b>CLI</b> picks Claude, Codex or agy. Only the installed ones are offered.</li>
+      <li><b>CLI</b> picks Claude, Codex, agy or Publik (only the connected ones are offered), or
+        <b>Shell (no AI)</b> or <b>Neovim (no AI)</b> for quick manual work. In Neovim, <code>:q</code> drops you
+        to a shell. Shells and Neovim are hidden from Friday and don't count toward the session cap.</li>
       <li><b>Title</b> is an optional label.</li>
       <li><b>Browser access</b> lets the Deep Session drive a shared logged-in Chrome.</li>
       <li><b>Context from prior Deep Sessions</b> seeds the new Deep Session with a handoff summary or
@@ -29,8 +31,8 @@ const SECTIONS = [
     <ul>
       <li><b>Active</b> shows your running Deep Sessions as cards with live previews, as a compact list, or
         grouped by directory.</li>
-      <li><b>History</b> lists past Deep Sessions from your CLI's store. <b>Resume</b> reopens one as a
-        fresh live Deep Session in its original directory (Claude; Codex resumes through its own picker).</li>
+      <li><b>History</b> lists past Claude, Codex and agy Deep Sessions. <b>Resume</b> reopens one as a
+        fresh live Deep Session in its original directory, keeping its name.</li>
       <li><b>Usage</b> shows token spend and plan value (see Usage and limits).</li>
       <li><b>Files</b> lets you browse, download, delete or drag files into a Deep Session's directory.</li>
     </ul>`],
@@ -38,7 +40,7 @@ const SECTIONS = [
   ['Find and organize', `
     <p>The status tiles up top double as tab switches. <b>Search</b> matches title, directory and
     git branch instantly. <b>⌘K</b> or <b>Alt+K</b>, on any page, jumps to a Deep Session or runs a command
-    (new, resume, a tab, light or dark). Switch between <b>Grid</b>, <b>List</b> and <b>Group</b>; Group collapses by
+    (new, resume, a tab, the sidebar, light or dark). Switch between <b>Grid</b>, <b>List</b> and <b>Group</b>; Group collapses by
     directory so you can scan many at once.</p>`],
 
   ['The terminal', `
@@ -58,28 +60,51 @@ const SECTIONS = [
 
   ['Switch Deep Sessions', `
     <p>The terminal sidebar lists every Deep Session (grouped <b>Native</b> and <b>Remote</b>), with
-    live, idle and needs-attention dots. Click to switch, or:</p>
+    live, idle and needs-attention dots; one that finished while you were elsewhere shows <b>Done</b>. A Deep
+    Session Friday started or reports to shows the Wisp in place of its dot; click it to see the Friday threads
+    it reports to. Click a Deep Session to switch, or:</p>
     <ul>
       <li><b>Alt+\`</b> and <b>Alt+Shift+\`</b> open a grid of recent Deep Sessions; hold Alt and use the arrows,
         Enter or a click to pick.</li>
       <li><b>Alt+1–9</b> jumps to a Deep Session by its number.</li>
     </ul>
     <p><b>Resume a Deep Session</b> at the top of the sidebar opens a searchable list of past Deep
-    Sessions. Pick one to resume it and switch straight in.</p>`],
+    Sessions. Pick one to resume it and switch straight in.</p>
+    <p><b>Split panes.</b> Drag a Deep Session from the sidebar, or a pane's header, onto the terminal to split it
+    left, right, top or bottom, or to replace a pane. Drag a divider to resize, and <b>×</b> closes the pane (the
+    Deep Session keeps running). <b>Alt+arrows</b> move between panes. Each browser tab keeps its layout; phones
+    stay one pane.</p>`],
 
   ['Resume and fork', `
     <p>From <b>History</b>, <b>Resume</b> continues a past Deep Session; <b>Fork</b> branches a copy and
     leaves the original untouched. Resuming injects any external handoff notes left for that Deep Session.
-    Codex Deep Sessions resume through Codex's own picker (<code>codex resume</code>) rather than a list.</p>`],
+    Codex and agy Deep Sessions resume from History too; Fork and the graph are Claude-only.</p>`],
 
   ['Multiple CLIs (Claude, Codex and agy)', `
     <p>Pick the CLI per Deep Session in the New Deep Session dialog; Deep Sessions are badged by CLI. All get the
     core surface (terminal, attach, kill, rename, snapshot, remote) <b>and</b> cross-Deep-Session notes.
     With <code>POLYMUX_SESSION_MCP=on</code>, every Deep Session (Claude, Codex, agy) is wired with the
     read-only Polymux MCP, so any of them can search siblings and leave a note on another Deep Session
-    (any CLI) that surfaces when it next opens. Still Claude-only for now: live status dots,
-    History-tab resume, usage and plan value, and the shared-browser auto-wire (the other CLIs don't expose the
-    needed APIs yet).</p>`],
+    (any CLI) that surfaces when it next opens. Codex and agy show busy or idle and resume from History. Still
+    Claude-only for now: the needs-you dot (a Codex or agy prompt waiting on you reads as busy), Fork and the graph,
+    usage and plan value, and the shared-browser auto-wire (the other CLIs don't expose the needed APIs yet).</p>`],
+
+  ['Out of usage', `
+    <p>When a Claude, Codex or agy Deep Session runs out of usage or is signed out, its card says
+    <b>out of usage</b> or <b>signed out</b>, with a <b>Continue on …</b> button for each other connected CLI.
+    Claude and Publik pick up the same conversation; other switches start a new one seeded with the context.</p>
+    <p>On its own, a Deep Session whose plan runs out carries on in the same tile on the connected CLI with the
+    most plan left, then goes back with what was done once its plan resets. <b>Back to …</b> switches back
+    sooner. Publik bills per turn, so it's only used when you tick <b>Continue on Publik when a plan runs out</b>
+    in the top-bar pill's popover.</p>`],
+
+  ['Look and the FridayOS hub', `
+    <p>Pick <b>Soft</b> (the default: grey hairlines, rounded corners) or <b>Bold</b> (square, black edges) with
+    <b>Look</b> in the top bar, or <b>Bold or Soft look</b> in the <b>More</b> menu. Your pick follows you to every
+    device; light or dark is set per device.</p>
+    <p>Inside the FridayOS hub, Polymux follows the hub's light or dark mode. On a wide screen your tabs and
+    <b>New Deep Session</b> sit in the hub's rail, and they work from an open Deep Session too. The rail's badge
+    counts the Deep Sessions that need you.</p>`],
 
   ['Remote Deep Sessions', `
     <p>Polymux can list and attach tmux sessions running a CLI on <b>other hosts</b> (a laptop, another
@@ -125,6 +150,8 @@ const SECTIONS = [
       <tr><td><kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>\`</kbd></td><td>cycle backwards</td></tr>
       <tr><td><kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>9</kbd></td><td>jump to Deep Session N</td></tr>
       <tr><td><kbd>Ctrl</kbd>+<kbd>Tab</kbd></td><td>cycle (where the browser allows)</td></tr>
+      <tr><td><kbd>Alt</kbd>+arrows</td><td>move between split panes</td></tr>
+      <tr><td><kbd>⌘</kbd>+<kbd>K</kbd> or <kbd>Alt</kbd>+<kbd>K</kbd></td><td>go to a Deep Session or run a command</td></tr>
     </table>`],
 
   ['Setup and config', `

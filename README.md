@@ -1,8 +1,9 @@
 # Polymux
 
 A self-hosted web dashboard for your **coding-CLI** sessions (Claude Code, Codex, and agy). See every
-running session in a grid/list/grouped view, launch a new `claude` in any directory, resume or fork
-past conversations, and click into a fast, smooth in-browser terminal — the real CLI, no wrapper.
+running session in a grid/list/grouped view, launch a new session (or a plain shell or Neovim) in
+any directory, resume or fork past conversations, and click into a fast, smooth in-browser
+terminal — the real CLI, no wrapper.
 In the app, sessions are called **Deep Sessions**.
 Sessions can hand context to each other through notes, and Polymux exposes an **MCP endpoint**
 so Claude.ai, Claude Code, or your own agents can search past work and drive sessions remotely.
@@ -11,7 +12,7 @@ so Claude.ai, Claude Code, or your own agents can search past work and drive ses
 > settings are still read (a `POLYMUX_*` value wins when both are set), and an existing
 > `cc-deck` systemd unit is still the one `npm run update` restarts.
 
-Each session is a **tmux** session running `claude`, so sessions persist through tab-closes,
+Each session is a **tmux** session running its CLI, so sessions persist through tab-closes,
 no connected client, and restarts of the Polymux app/tunnel. Polymux runs them on its **own
 dedicated tmux server** (`tmux -L ccdeck`, kept alive with `exit-empty off`) — isolated from
 your personal `tmux`, and immune to the "server exits when the last session closes" trap.
@@ -42,25 +43,42 @@ browser (xterm.js)  ──ws──▶  Node/Fastify  ──node-pty──▶  tm
 
 ### Sessions & terminal
 - **Launch anywhere under your roots** — a folder picker (create-folder inline) starts a new
-  `claude` in any directory under `POLYMUX_ROOTS`. Give it a title and an optional seed prompt.
-- **Resume & fork** — "▶ Resume" runs `claude --resume <id>` in the original directory as a
+  Deep Session in any directory under `POLYMUX_ROOTS`. Give it a title and an optional seed prompt.
+- **Shell and Neovim** — New Deep Session also offers **Shell (no AI)** and **Neovim (no AI)** for
+  quick manual work in a folder. Neovim uses your config and plugins, and `:q` drops you to a shell.
+  The Neovim view attaches to Neovim itself, so what you type shows at once even over a slow link;
+  it copies to your browser clipboard and shows latency in its status line. Neither is visible to
+  Friday or counts toward `POLYMUX_MAX_SESSIONS`.
+- **Resume & fork** — **Resume** runs `claude --resume <id>` in the original directory as a
   fresh live session; **fork** (`--fork-session`) branches into a new independent session that
-  copies the prior history and leaves the original untouched.
+  copies the prior history and leaves the original untouched. Past Codex and agy conversations
+  resume from History too, keeping their name.
 - **Real in-browser terminal** — a full-screen xterm.js terminal (WebGL/canvas renderer,
   auto-reconnect). Closing the browser only *detaches* — Claude keeps running. A per-terminal
   **scroll-mode toggle** switches between *tmux* (native copy-mode, full history) and *fast*
   (strips the alt-screen so the wheel scrolls xterm's local buffer instantly). Per-device
   window-size ownership means a desktop and a phone attached at once don't fight over the size.
 - **Parked panes** — if a pane ends up showing a Claude Code *background job* instead of its main
-  conversation, the card and terminal bar flag it with **↩ main**; one click swaps the pane back to
-  the full main conversation.
+  conversation, the card and terminal bar flag it with **Back to main**; one click swaps the pane
+  back to the full main conversation.
 - **In-terminal session switcher** — a collapsible sidebar (off-canvas drawer on mobile) lists
   every active session with live/idle and "needs-attention" dots (unseen activity since you last
-  looked). Click to switch in place, **Alt+` / Alt+Shift+`** to cycle most-recently-used
-  (Zen-style overlay), or **Alt+1–9** to jump directly. The current + 2 most-recent sessions are
-  kept **warm** (attached in the background), so switching between them is instant.
-  **↩ Resume a Deep Session** at the top of the sidebar opens a filterable picker of past
-  sessions — click one to resume it and switch straight in.
+  looked); one that finished while you were elsewhere shows **Done**. Click to switch in place,
+  **Alt+` / Alt+Shift+`** (or Ctrl+Tab, where the browser allows) to open a grid of every session,
+  most recent first (arrows move; Enter, a click or letting go of the modifier picks; Esc closes),
+  or **Alt+1–9** to jump directly.
+  The current + 2 most-recent sessions are kept **warm** (attached in the background), so switching
+  between them is instant. **Resume a Deep Session** at the top of the sidebar opens a filterable
+  picker of past sessions — click one to resume it and switch straight in.
+- **Split panes** — drag a session from the sidebar, or a pane's header, onto the terminal to split
+  it left, right, top or bottom, or to replace a pane. Drag a divider to resize; **×** closes the
+  pane and the session keeps running. **Alt+arrows** move between panes. Each browser tab keeps its
+  layout across reloads; phones stay one pane.
+- **Command palette** — **⌘K** or **Alt+K**, on the dashboard or in the terminal, jumps to any
+  session or runs a command (new, resume, a tab, the sidebar, light or dark).
+- **Sessions Friday runs** — the Wisp, Friday's mark, flags a session Friday started or reports to.
+  In the terminal sidebar it takes the status dot's place; click it to list the Friday threads the
+  session reports to.
 
 ### Organize & find
 - **Status panel** — at-a-glance counts (active, running, attached, distinct directories, total
@@ -70,8 +88,9 @@ browser (xterm.js)  ──ws──▶  Node/Fastify  ──node-pty──▶  tm
   by relevance, in both Active and History tabs.
 - **Three views** — grid (with live pane previews), compact list, or **grouped by directory**
   (collapsible; starts collapsed so you can scan many directories fast).
-- **History tab** — past Claude sessions from `~/.claude/projects` with directory, branch, time,
-  and opening prompt (hides currently-running ones and any dir in `POLYMUX_EXCLUDE_DIRS`).
+- **History tab** — past Claude sessions from `~/.claude/projects`, plus past Codex and agy
+  conversations, with directory, branch, time, and opening prompt (hides currently-running ones
+  and any dir in `POLYMUX_EXCLUDE_DIRS`).
 - **Session graph** — a git-log-style branch/thread viewer for a transcript, so forked and
   resumed lineages are readable. Transcripts are parsed off the main thread, so even a
   multi-hundred-MB session doesn't stall the dashboard.
@@ -94,6 +113,14 @@ browser (xterm.js)  ──ws──▶  Node/Fastify  ──node-pty──▶  tm
 - **Burn pill** — if [`ccburn`](https://github.com/JuanjoFuchs/ccburn) is installed, a top-bar
   pill shows live session (5h) and weekly plan-limit utilization (including model-scoped weekly
   limits) with pace indicators, plus a popover breakdown.
+- **Out of usage and auto-continue** — a Claude, Codex or agy session that runs out of usage or is
+  signed out says so on its card (**out of usage** / **signed out**), with a **Continue on …**
+  button for each other connected CLI. Claude and Publik pick up the same conversation; other
+  switches start a new conversation seeded with the context. By default a session whose plan runs
+  out carries on by itself, in the same tile, on the connected CLI with the most plan left, then
+  goes back to its own CLI with what the stand-in did once that plan resets (**Back to …** switches
+  back sooner). Publik bills per turn, so it's only used when you tick **Continue on Publik when a
+  plan runs out** in the burn pill's popover.
 
 ### Handoff, notes & context
 - **External notes** — other agents (via MCP) can `save_session_summary` to leave a note on a
@@ -119,7 +146,7 @@ browser (xterm.js)  ──ws──▶  Node/Fastify  ──node-pty──▶  tm
 - <a id="reboot-survival"></a>**Reboot survival** — Polymux snapshots active sessions
   (periodically, on graceful stop, and via `npm run snapshot`) to `restore.json`, and on a fresh
   boot with no sessions already running it relaunches them with `claude --resume` (falling back
-  to a fresh session if the transcript is gone). The 💾 button snapshots on demand and tells you
+  to a fresh session if the transcript is gone). The **Snapshot** button snapshots on demand and tells you
   whether any session is still mid-task (a safe-to-reboot check). Disable with `POLYMUX_RESTORE=off`.
 - **Storage / retention hub** — inventory and selectively delete Polymux artifacts (handoffs,
   caches) and old transcripts; transcripts of running sessions are protected.
@@ -128,9 +155,20 @@ browser (xterm.js)  ──ws──▶  Node/Fastify  ──node-pty──▶  tm
 - **Auth** — password login with a signed cookie. Binds to loopback; exposed via Tailscale or
   Cloudflare. Safe to put on a public hostname (layer Cloudflare Access for per-identity control).
 - **Mobile-friendly** — responsive layout, iOS safe-area + dynamic-viewport handling, secondary
-  actions tucked into a ⋯ menu, an on-screen key bar (Esc / Tab / Shift+Tab / Ctrl / arrows / ^C)
-  in the terminal since phone keyboards lack them, and a 🎤 compose box for clean voice dictation.
-- **Built-in help** — a first-run walkthrough and a full Help page (the **?** button).
+  actions tucked into a **More** menu, an on-screen key bar (Esc / Tab / Shift+Tab / Ctrl / arrows / ^C)
+  in the terminal since phone keyboards lack them, and a **Dictate** box for clean voice dictation.
+- **Bold or Soft look** — Soft (the default: grey hairlines, rounded corners, Polymux's plum
+  accent) or Bold (square, black edges), from **Look** in the top bar or **Bold or Soft look** in
+  the More menu. The look is saved on the server, so it follows you to every device; light or dark
+  is set per device. Toasts draw a check when something finishes and shake on an error; reduced
+  motion turns that off.
+- **Inside the FridayOS hub** — Polymux follows the hub's light or dark mode, and its colours when
+  you've set your own palette; Bold or Soft stays your Polymux pick. On a wide
+  screen, Active, History, Usage, Files and New Deep Session move into the hub's rail and the
+  dashboard drops its own tabs (a narrow screen keeps them). The rail works from an open session
+  too: a tab takes you back to the dashboard on that tab, and New opens the new-session dialog in
+  place. The rail's badge counts the sessions that need you.
+- **Built-in help** — a first-run walkthrough and a full Help page (the **Help** button).
 
 ## Requirements
 
@@ -373,8 +411,13 @@ and what it's waiting for (never terminal output), and tapping it opens that ses
 
 ## iOS app
 
-`ios/` is a native client with a sessions list, a terminal, widgets and a share sheet. It builds
-and signs on Linux with [xtool](https://github.com/xtool-org/xtool) and `ios-ota` from
+`ios/` is the iPhone and iPad app. It shows your server's dashboard (tabs, terminal, files) in one
+web view, with native sign-in kept in the Keychain and an app icon badge for sessions that need
+you. Around
+it: a **Deep Sessions** widget (which sessions need you, and what's working), a notification when a
+session needs you (see above), Siri and Shortcuts actions (**New Deep Session**, **What needs
+me**), Home Screen quick actions (**New session**, **Needs you**), `polymux://` links, and a share extension that sends text,
+links and files into a running session or a new one in a recent folder. It builds and signs on Linux with [xtool](https://github.com/xtool-org/xtool) and `ios-ota` from
 [xtool-on-linux](https://github.com/cyberneel/xtool-on-linux), with no Mac needed. Set your Apple
 team once, then build:
 
@@ -398,8 +441,9 @@ Polymux is **CLI-agnostic**: each session records which CLI it runs, and a small
 grid. Adding another CLI is one provider file, and the CLI's "trust this folder?" prompt is
 auto-accepted on launch (see [POLYMUX_AUTO_TRUST](#configuration-env)).
 
-- **Claude** (`claude`) — the default. Full feature set: live status dots, History-tab resume/fork,
-  usage/ROI, notes/handoff + the shared-browser auto-wire.
+- **Claude** (`claude`) — the default. Full feature set: live status dots (including needs-you),
+  History-tab resume/fork and the session graph, usage/ROI, notes/handoff + the shared-browser
+  auto-wire.
 - **Codex** (`codex`) — resume/fork are subcommands, approval via `-a`. The Polymux MCP is wired
   per-launch via `-c mcp_servers.*` (scoped, so your global `~/.codex/config.toml` is untouched).
 - **agy** (Antigravity, Gemini-backed) — resume via `--conversation <id>`, mode via `--mode
@@ -427,7 +471,10 @@ auto-accepted on launch (see [POLYMUX_AUTO_TRUST](#configuration-env)).
   non-streamed replies; the wallet total is exact), and a restored session comes back on Balanced.
 
 Codex and agy launch clean and get the **CLI-agnostic** surface: the in-browser terminal, attach,
-kill, rename (Polymux label), snapshot/restore, and remote — everything you'd drive by hand.
+kill, rename (Polymux label), snapshot/restore, and remote — everything you'd drive by hand. They
+also show busy or idle (read from the transcript the CLI keeps open), resume from the History tab,
+and take part in [auto-continue](#usage--cost): Polymux reads their plan limits too, and a Codex or
+agy session another CLI carried goes back once its plan resets.
 
 **Cross-CLI notes work** (`POLYMUX_SESSION_MCP=on`): every session — Claude, Codex, *and* agy — is
 wired with the read-only Polymux MCP, so any session can `search_sessions`, `list_sessions`, read a
@@ -436,11 +483,10 @@ surfaces the next time it opens/resumes — even if that session is offline. Not
 session's CLI id, so a note left for a Codex or agy session lands the same way it does for Claude.
 
 What's **Claude-only** for now (gaps in what the other CLIs expose, not Polymux limits you can flip):
-the live busy/idle/waiting **status dot** (Codex/agy have no machine-readable status feed — those
-sessions show live/idle from the process), **History-tab resume** (they keep sessions in stores with
-no scriptable listing — resume with `codex resume` / `agy --continue` in a terminal), **usage/ROI**
-(Claude-plan specific), and the **shared-browser auto-wire** (Codex/agy get the Polymux MCP but not
-the browser MCP). Note delivery to a Codex/agy session needs an id Polymux knows — while it's live
+the **needs-you** state of the status dot (Codex/agy show busy or idle, but a prompt waiting on you
+reads as busy), **fork and the session graph** from History (they read Claude transcripts),
+**usage/ROI** (Claude-plan specific), and the **shared-browser auto-wire** (Codex/agy get the
+Polymux MCP but not the browser MCP). Note delivery to a Codex/agy session needs an id Polymux knows — while it's live
 (message it by title), or its conversation id — since their transcript stores aren't indexed for
 search the way `~/.claude/projects` is.
 
