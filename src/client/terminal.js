@@ -22,6 +22,16 @@ document.head.appendChild(styleEl);
 const params = new URLSearchParams(location.search);
 let currentSession = params.get('session');
 
+// The FridayOS workspace rail keeps Polymux's tabs while a session is open (it only hears them from the
+// dashboard): New opens here, a tab goes back to the dashboard on that tab. frame-ancestors decides the parent.
+if (parent !== window) addEventListener('message', (e) => {
+  const d = e.data;
+  if (e.source !== parent || !d || d.hub !== 'go') return;
+  if (d.id === 'new') return openNewModal();
+  localStorage.setItem('ccdeck.tab', String(d.id));
+  location.href = '/';
+});
+
 const isMobile = matchMedia('(max-width: 700px)').matches;
 let scrollMode = localStorage.getItem('ccdeck.scroll') || 'tmux';
 // On phones the sidebar is an overlay drawer — start it closed so the terminal is full-width.
