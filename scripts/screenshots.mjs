@@ -153,6 +153,9 @@ const shot = async (name, full = false) => {
 await page.goto(BASE + '/', { waitUntil: 'networkidle' });
 // body (height:100%) is the scroller, so fullPage and window.scrollTo miss it; let the document scroll instead.
 await page.addStyleTag({ content: 'html, body { height: auto !important; }' });
+// ponytail: Soft uses the system face, which is DejaVu on a bare Linux box; Inter stands in for the Mac's SF.
+await page.addStyleTag({ url: 'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap' });
+await page.addStyleTag({ content: ':root[data-look="soft"] { --sans: Inter, sans-serif; }' });
 await page.waitForTimeout(1500);
 await shot('active');
 
