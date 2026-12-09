@@ -14,8 +14,8 @@ import { buildGraph, buildThread, isSessionId, findTranscriptFile } from './grap
 import { listHistory, isExcludedProjectDir, isHeadless, transcriptMeta } from './history.js';
 import { summarize } from './handoff.js';
 import { addNote, pendingCounts, countNotes, readPending, readPendingMany, consumeNotesSeed, consumeNotesSeedMany, markRead } from './notes.js';
-import { sendText, listSessions, capturePane, answerPrompt, relayText, openMenu, waitState } from './tmux.js';
-import { startOrQueue, queued } from './slots.js';
+import { sendText, listSessions, capturePane, answerPrompt, relayText, openMenu, waitState, killSession } from './tmux.js';
+import { startOrQueue, queued, cancelQueued } from './slots.js';
 import { PROVIDER_KINDS, DEFAULT_KIND, getProvider, providerAvailable, isPlain } from './providers/index.js';
 import { attachAgents, deckStatus } from './agents.js';
 import { switching } from './swap.js';
@@ -40,6 +40,11 @@ async function liveSessions() {
   try { await attachAgents(sessions); } catch { /* */ }
   return sessions.filter((s) => !isPlain(s.kind)); // the user's own shells and editors: no agent types into one
 }
+// An active Deep Session by its tmux name, a Claude session id, or a unique title.
+const findLive = (sessions, val) => sessions.find((x) => x.name === val)
+  || (isSessionId(val)
+    ? sessions.find((x) => x.liveSessionId === val || x.resumedFrom === val)
+    : pickByTitle(sessions, (x) => x.title, val));
 // Unique title match in `arr`, or null if zero / more than one.
 function pickByTitle(arr, getTitle, q) {
   const lc = String(q || '').trim().toLowerCase();
@@ -712,14 +717,32 @@ export function createMcpServer({ sessionControl = false, caller = '' } = {}) {
       },
     }, async ({ session_id, lines }) => {
       const sessions = await liveSessions();
-      const val = String(session_id || '').trim();
-      const s = sessions.find((x) => x.name === val)
-        || (isSessionId(val)
-          ? sessions.find((x) => x.liveSessionId === val || x.resumedFrom === val)
-          : pickByTitle(sessions, (x) => x.title, val));
+      const s = findLive(sessions, String(session_id || '').trim());
       if (!s) return text(`ERROR: no active Deep Session matches "${session_id}". Active now: ${liveHint(sessions)}.`);
       try { return text(redact((await capturePane(s.name, lines || 40)).replace(/\s+$/, ''))); }
       catch (e) { return text(`ERROR: could not read the screen — ${e.message}`); }
+    });
+
+    // The dashboard's Kill. The conversation stays on disk, so resume_session brings it back;
+    // a turn in flight would be cut off, so a busy session is refused.
+    server.registerTool('close_session', {
+      title: 'Close a Deep Session',
+      description: "Close an active Deep Session (the dashboard's Kill): its terminal and CLI end and it leaves the active list. The conversation is kept: resume_session reopens it later. Refused while it is mid-turn, so no work is cut off. One still waiting for a slot is just taken out of line. The user's own shells and editors can't be closed here.",
+      inputSchema: {
+        session_id: z.string().describe("A Claude session id, the Deep Session's name (from list_sessions), or its title."),
+      },
+    }, async ({ session_id }) => {
+      const val = String(session_id || '').trim();
+      if (await cancelQueued(val)) return text(`Took ${val} out of the queue; it had not started.`);
+      const sessions = await liveSessions();
+      const s = findLive(sessions, val);
+      if (!s) return text(`ERROR: no active Deep Session matches "${session_id}". Active now: ${liveHint(sessions)}.`);
+      const who = `"${s.title || s.name}"`;
+      if (deckStatus(s) === 'running') return text(`ERROR: ${who} is mid-turn; closing it now would cut that work off. Wait until it is idle, or the user can close it in Polymux.`);
+      const id = s.liveSessionId || s.lastLive || s.resumedFrom;
+      try { await killSession(s.name); }
+      catch (e) { return text(`ERROR: could not close ${who} — ${e.message}`); }
+      return text(redact(`Closed ${who}.${id ? ` Its conversation is kept: resume_session ${id} reopens it.` : ''}`));
     });
 
     server.registerTool('get_session_files', {
