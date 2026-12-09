@@ -1,7 +1,7 @@
 // Claude Code provider. Owns everything CLI-specific about a `claude` session:
 // how it launches/resumes/forks, its permission-mode flag, and the Polymux MCP +
 // shared-browser auto-wire (which uses Claude's --mcp-config / --append-system-prompt).
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile, rename } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -23,6 +23,16 @@ const TOKEN_PATH = join(process.env.HOME || homedir(), '.claude', '.oauth-token'
 const CHROME_MCP = 'chrome-devtools-mcp@1.9.0';
 const SESSION_NUDGE = "You are one of several Polymux sessions the user runs in parallel. Before substantial work you may use the Polymux tools (search_sessions, get_session_context) to check whether related work already lives in another session; if a request clearly belongs to a different session, prefer leaving a handoff note (save_session_summary) over duplicating it here. Coordinate ASYNCHRONOUSLY: when your work affects ANOTHER session, leave ONE batched save_session_summary note on THAT session at the end of the task rather than exchanging live back-and-forth messages with other sessions — never note your own session (your transcript already has it; a self-note is just a redundant copy) — live cross-session chatter makes each side re-read its entire context on every message and burns tokens fast, so reserve it for something genuinely urgent. You cannot start or drive other sessions yourself. When the user asks about notes or updates sent to this session, call pending_notes with no session_id: it returns them and marks them read.";
 const BROWSER_NUDGE = "You can drive a shared, already-logged-in Chrome via the chrome-* tools — it is SHARED with other Polymux sessions and with Friday, so coordinate through Polymux's broker: call browser_tabs to see what is open and who has each tab; do your work in your OWN tab (chrome new_page, navigate it, then browser_claim it with a short note); NEVER navigate, click, or close a tab you did not open (those hold other agents' logged-in work); when finished, close your tab (chrome close_page) and browser_release it.";
+
+// Every launch rewrites these shared files while sessions launched a moment earlier are still
+// booting and reading them (a boot restore starts them 800 ms apart). writeFile truncates first,
+// so a reader could catch it empty and exit "Invalid MCP configuration". Rename is atomic.
+let tmpN = 0;
+async function writeAtomic(path, data) {
+  const tmp = `${path}.${process.pid}.${++tmpN}.tmp`;
+  await writeFile(tmp, data);
+  await rename(tmp, path);
+}
 
 function badId() { const e = new Error('Invalid resume session id'); e.statusCode = 400; return e; }
 
@@ -67,11 +77,11 @@ export const claude = {
       // One file for every session: Claude Code fills ${POLYMUX_SESSION:-} from the session's own env
       // (set on its launch line), so a note it saves says which session wrote it.
       const cfg = { mcpServers: { 'polymux': { type: 'http', url: `http://127.0.0.1:${config.port}/mcp`, headers: { Authorization: `Bearer ${config.mcpTokenReadonly}`, 'X-Polymux-Session': '${POLYMUX_SESSION:-}' } } } };
-      try { await ensureDir(); await writeFile(SESSION_MCP_PATH, JSON.stringify(cfg)); flags += ` --mcp-config ${SESSION_MCP_PATH}`; nudges.push(SESSION_NUDGE); } catch { /* skip Polymux MCP */ }
+      try { await ensureDir(); await writeAtomic(SESSION_MCP_PATH, JSON.stringify(cfg)); flags += ` --mcp-config ${SESSION_MCP_PATH}`; nudges.push(SESSION_NUDGE); } catch { /* skip Polymux MCP */ }
     }
     if (config.sessionBrowser || browser) {
       const cfg = { mcpServers: { chrome: { command: 'npx', args: [CHROME_MCP, '--browser-url', config.browserCdp] } } };
-      try { await ensureDir(); await writeFile(BROWSER_MCP_PATH, JSON.stringify(cfg)); flags += ` --mcp-config ${BROWSER_MCP_PATH}`; if (config.sessionMcp) nudges.push(BROWSER_NUDGE); } catch { /* skip browser */ }
+      try { await ensureDir(); await writeAtomic(BROWSER_MCP_PATH, JSON.stringify(cfg)); flags += ` --mcp-config ${BROWSER_MCP_PATH}`; if (config.sessionMcp) nudges.push(BROWSER_NUDGE); } catch { /* skip browser */ }
     }
     if (turnTelemetry()) {
       // Turn start/end → /api/turn-hook (per-turn RAM/CPU telemetry). -o /dev/null matters: a
@@ -79,7 +89,7 @@ export const claude = {
       // Per kind: Publik reuses this method (this = publik) and reports its turns as 'publik'.
       const h = [{ hooks: [{ type: 'command', command: hookCurl(this.kind) }] }];
       const file = this.kind === 'claude' ? TURN_HOOKS_PATH : TURN_HOOKS_PATH.replace('turn-hooks', `turn-hooks-${this.kind}`);
-      try { await ensureDir(); await writeFile(file, JSON.stringify({ hooks: { UserPromptSubmit: h, Stop: h } })); flags += ` --settings ${file}`; } catch { /* skip telemetry */ }
+      try { await ensureDir(); await writeAtomic(file, JSON.stringify({ hooks: { UserPromptSubmit: h, Stop: h } })); flags += ` --settings ${file}`; } catch { /* skip telemetry */ }
     }
     if (nudges.length) {
       const nudge = nudges.join(' ').replace(/'/g, "'\\''"); // shell-safe single quotes
