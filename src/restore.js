@@ -5,7 +5,7 @@
 import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
-import { listSessions, createSession } from './tmux.js';
+import { listSessions, createSession, rememberLive } from './tmux.js';
 import { attachAgents, tail, turnEnded } from './agents.js';
 import { markProactive } from './origin.js';
 import { config } from './config.js';
@@ -32,7 +32,7 @@ export function cutOff(e) {
 // lost sessions across `sudo reboot`).
 export async function captureSnapshot({ skipIfEmpty = false } = {}) {
   const sessions = await listSessions();
-  try { await attachAgents(sessions); } catch { /* resume ids best-effort */ }
+  try { await attachAgents(sessions); await rememberLive(sessions); } catch { /* resume ids best-effort */ }
   // Now that liveSessionIds are known, record proactive ones so search/history can
   // hide them (their sessionId is only knowable once the CLI has booted).
   await markProactive(
@@ -42,7 +42,7 @@ export async function captureSnapshot({ skipIfEmpty = false } = {}) {
     .filter((s) => s.dir)
     // A stand-in (swap.js) restores as its original; still spent, it moves again.
     // ponytail: the stand-in's own conversation isn't restored.
-    .map((s) => ({ dir: s.dir, title: s.title, resume: s.swap?.main || s.parked?.main || s.liveSessionId || s.resumedFrom || null, kind: s.swap?.from || s.kind || undefined, origin: s.origin !== 'user' ? s.origin : undefined }));
+    .map((s) => ({ dir: s.dir, title: s.title, resume: s.swap?.main || s.parked?.main || s.liveSessionId || s.lastLive || s.resumedFrom || null, kind: s.swap?.from || s.kind || undefined, origin: s.origin !== 'user' ? s.origin : undefined }));
   if (!entries.length && skipIfEmpty) return -1; // keep last-good snapshot
   await mkdir(DIR, { recursive: true });
   const tmp = `${FILE}.tmp`;

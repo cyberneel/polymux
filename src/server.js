@@ -26,6 +26,8 @@ import {
   relayText,
   openMenu,
   waitState,
+  rememberLive,
+  relaunch,
 } from './tmux.js';
 import { registerDevice, apnsEnabled } from './apns.js';
 import { attachHandler, nvimHandler } from './pty.js';
@@ -56,6 +58,7 @@ async function enrichedSessions() {
   const sessions = await listSessions();
   try {
     await attachAgents(sessions);
+    await rememberLive(sessions);
     keepCliTitles(sessions);
     const notes = await pendingCounts(); // external-note counts keyed by Claude id
     await Promise.all(sessions.map(async (s) => {
@@ -436,6 +439,23 @@ app.post('/api/sessions/:name/main', async (req, reply) => {
     await killSession(s.name); // before resuming, so two processes never share main
     const name = await createSession({ dir: s.dir, title: s.title, resume: s.parked.main, kind: s.kind, origin: s.origin });
     return { name };
+  } catch (err) {
+    return reply.code(err.statusCode || 500).send({ error: err.message });
+  }
+});
+
+// Its CLI quit (sessions show `exited`): launch it again in the same tile, on the conversation
+// it last ran. A crash days later, or a launch that kept failing at boot.
+app.post('/api/sessions/:name/relaunch', async (req, reply) => {
+  try {
+    const all = await enrichedSessions();
+    const s = all.find((x) => x.name === req.params.name);
+    if (!s?.exited) return reply.code(409).send({ error: 'Its CLI is still running' });
+    // On a stand-in (swap.js) the tag is the other engine's conversation: only its own last one fits.
+    const resume = s.lastLive || (s.swap ? undefined : s.resumedFrom) || undefined;
+    if (resume && all.some((x) => x !== s && x.liveSessionId === resume)) return reply.code(409).send({ error: 'That conversation is open in another session' });
+    await relaunch(s.name, { kind: s.kind, resume, tag: s.resumedFrom || undefined, swap: s.swap });
+    return { name: s.name };
   } catch (err) {
     return reply.code(err.statusCode || 500).send({ error: err.message });
   }

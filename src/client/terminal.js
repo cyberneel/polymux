@@ -104,7 +104,8 @@ function renderParked() {
   if (p) mainBtn.title = `On background job${p.jobName ? ` “${p.jobName}”` : ''} (summary-only context). Go back to your full-context main conversation.`;
   if (s?.outOfUsage && !providers) { providers = []; api('/api/config').then((c) => { providers = c.providers || []; renderParked(); }, () => { providers = null; }); }
   if (s?.swap && !providers) { providers = []; api('/api/config').then((c) => { providers = c.providers || []; renderParked(); }, () => { providers = null; }); }
-  contEl.innerHTML = continueTargets(s, providers).map((t) => `<button class="burn-pill" data-kind="${esc(t.kind)}">Continue on ${esc(t.label)}</button>`).join('')
+  contEl.innerHTML = (s?.exited ? '<button class="burn-pill" data-relaunch="1" title="Its CLI quit. Start it again here, on the conversation it last ran.">Relaunch</button>' : '')
+    + continueTargets(s, providers).map((t) => `<button class="burn-pill" data-kind="${esc(t.kind)}">Continue on ${esc(t.label)}</button>`).join('')
     + (s?.swap ? `<span class="faint" title="Its own plan ran out. It goes back with what was done once the plan resets.">${esc(swapText(s, providers))}</span><button class="burn-pill" data-back="1">${esc(backText(s, providers))}</button>` : '');
 }
 contEl.addEventListener('click', async (e) => {
@@ -113,7 +114,8 @@ contEl.addEventListener('click', async (e) => {
   b.disabled = true;
   try {
     const old = currentSession;
-    const { name } = b.dataset.back
+    const { name } = b.dataset.relaunch ? await api(`/api/sessions/${encodeURIComponent(old)}/relaunch`, { method: 'POST' })
+      : b.dataset.back
       ? await api(`/api/sessions/${encodeURIComponent(old)}/back`, { method: 'POST' })
       : await api(`/api/sessions/${encodeURIComponent(old)}/continue`, { method: 'POST', body: JSON.stringify({ kind: b.dataset.kind }) });
     if (name !== old) { switchTo(name); disposePane(old); } // the same tile now (swap.js); kept for older servers

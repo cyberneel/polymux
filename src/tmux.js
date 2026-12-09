@@ -115,14 +115,19 @@ const FIELDS = [
   '#{pane_title}',
   '#{window_activity}', // last pane OUTPUT (session_activity only moves on client input)
   '#{@ccdeck_swap}', // on a stand-in CLI while its own plan is spent (swap.js)
+  '#{@ccdeck_last}', // the conversation it last ran (rememberLive), kept past the CLI's exit
+  '#{@ccdeck_exit}', // set by the launch line once the CLI quits (sendLaunch)
 ].join(SEP);
+
+// The pane is back at its login shell: no CLI (or anything else) runs in it.
+const isShell = (cmd) => /^-?(ba|z|da|fi)?sh$/.test(cmd);
 
 export async function listSessions() {
   const out = await tmux(['list-sessions', '-F', FIELDS]);
   const sessions = [];
   for (const line of out.split('\n')) {
     if (!line.trim()) continue;
-    const [name, attached, activity, created, title, dir, paneCmd, resume, panePid, kind, origin, paneTitle, outAct, swap] = line.split(SEP);
+    const [name, attached, activity, created, title, dir, paneCmd, resume, panePid, kind, origin, paneTitle, outAct, swap, last, exitMark] = line.split(SEP);
     if (!isManagedName(name)) continue;
     sessions.push({
       name,
@@ -140,6 +145,10 @@ export async function listSessions() {
       paneTitle: paneTitle || '', // Claude sets it to "<status glyph> <session name>"
       outputAt: Number(outAct) * 1000 || null, // the dashboard refetches a preview only when this moves
       swap: parseSwap(swap), // { from, main, at, until } while a stand-in CLI runs here
+      lastLive: last || null,
+      // Its CLI quit and the pane sits at the shell (the UI offers Relaunch). A session launched
+      // before the exit mark existed counts once it's past its boot.
+      exited: !getProvider(kind).plain && isShell(paneCmd) && (!!exitMark || Date.now() - Number(created) * 1000 > 30_000),
     });
   }
   sessions.sort((a, b) => (b.lastActivity || 0) - (a.lastActivity || 0));
@@ -226,15 +235,27 @@ async function confirmSubmit(name, re, tries = 5) {
 // on "No" and the session would exit. Poll the VISIBLE pane (so dismissed trust text
 // in scrollback isn't misread); auto-accept trust (the dir is under POLYMUX_ROOTS);
 // then, on the real prompt, type rename/seed. Fire-and-forget.
-async function scheduleBoot(name, { rename, seed, provider }) {
+// `line`: the launch, typed again if the CLI quits before its UI comes up (twice at most).
+// On 2026-12-09 three sessions restored at boot read the shared MCP config half-written and
+// sat at the shell; a network blip, a CLI update mid-swap or a lapsed login can do the same.
+async function scheduleBoot(name, { rename, seed, provider, line }) {
   const trust = provider && provider.trust;
-  let trustTries = 0;
+  let trustTries = 0, up = false, tries = 0;
   for (let i = 0; i < 40; i++) {
     await sleep(700);
+    if (!up && line && (await tmux(['show-options', '-t', name, '-qv', '@ccdeck_exit']).catch(() => '')).trim()) {
+      if (++tries > 2) { console.warn(`[polymux] ${name}: the CLI quit at launch 3 times; left at the shell`); return; }
+      await sleep(2000 * tries);
+      await tmux(['set-option', '-t', name, '-u', '@ccdeck_exit']).catch(() => {});
+      await tmux(['send-keys', '-t', name, line, 'Enter']).catch(() => {});
+      i = 0;
+      continue;
+    }
     let pane;
     try { pane = await tmux(['capture-pane', '-p', '-t', name]); } catch { return; }
     if (!pane) continue;
     if (trust && trust.re.test(pane)) { // the trust gate is up
+      up = true; // the CLI started: quitting from here (e.g. "No, exit") is the user's call
       const key = config.autoTrust && trustTries < 3 ? trustKey(pane, trust.yes) : null;
       if (key === 'Enter') trustTries++;
       if (key) await tmux(['send-keys', '-t', name, key]).catch(() => {});
@@ -431,14 +452,14 @@ export async function createSession({ dir, title, resume, fork, seed, browser, k
     if (provider.kind !== 'shell') await tmux(['send-keys', '-t', name, launch, 'Enter']);
     return name;
   }
-  await sendLaunch(name, provider, launch, browser);
+  const line = await sendLaunch(name, provider, launch, browser);
   // Once Claude has booted: name a fresh titled session (so the name shows in
   // Claude and `claude --resume`) and/or type a seed prompt. Background.
   // /rename is a Claude slash command — only send it for providers that have it.
   const doRename = !resume && cleanTitle && provider.supportsRename;
   // Always run: even with no rename/seed it clears the CLI's trust gate (auto-accept)
   // so a clean session doesn't stall or close on it.
-  scheduleBoot(name, { rename: doRename ? cleanTitle : null, seed, provider }).catch(() => {});
+  scheduleBoot(name, { rename: doRename ? cleanTitle : null, seed, provider, line }).catch(() => {});
   return name;
 }
 
@@ -453,7 +474,19 @@ async function sendLaunch(name, provider, launch, browser) {
     ? `POLYMUX_RO='${config.mcpTokenReadonly.replace(/'/g, "'\\''")}' ` : '';
   // Its own name, sent as a header by the session's MCP config (providers/claude.js).
   // launchEnv: provider env (Publik points the CLI at the deck's /publik route).
-  await tmux(['send-keys', '-t', name, `${roEnv}${provider.launchEnv?.(name) || ''}POLYMUX_SESSION='${name}' COLORTERM=truecolor ${launch}`, 'Enter']);
+  // Once the CLI quits, the pane's own tmux client marks the session (@ccdeck_exit): the boot
+  // retries a launch that failed, and the UI offers Relaunch. `;` works in bash, zsh and fish.
+  const line = `${roEnv}${provider.launchEnv?.(name) || ''}POLYMUX_SESSION='${name}' COLORTERM=truecolor ${launch}; tmux set-option @ccdeck_exit 1`;
+  await tmux(['set-option', '-t', name, '-u', '@ccdeck_exit']).catch(() => {});
+  await tmux(['send-keys', '-t', name, line, 'Enter']);
+  return line;
+}
+
+// Keep each session's live conversation id (@ccdeck_last), so one whose CLI has quit can be
+// relaunched on it, and the snapshot still resumes it, even if it never had a resume tag.
+export async function rememberLive(sessions) {
+  await Promise.all(sessions.filter((s) => s.liveSessionId && s.liveSessionId !== s.lastLive && isManagedName(s.name))
+    .map((s) => tmux(['set-option', '-t', s.name, '@ccdeck_last', s.liveSessionId]).then(() => { s.lastLive = s.liveSessionId; }, () => {})));
 }
 
 // Swap the CLI in a session's pane and keep the session: its name, tile, title and the
@@ -467,8 +500,8 @@ export async function relaunch(name, { kind, resume, tag, seed, swap }) {
   await tmux(['set-option', '-t', name, '@ccdeck_kind', provider.kind]);
   await tmux(['set-option', '-t', name, ...(tag ? ['@ccdeck_resume', tag] : ['-u', '@ccdeck_resume'])]);
   await tmux(['set-option', '-t', name, ...(swap ? ['@ccdeck_swap', JSON.stringify(swap)] : ['-u', '@ccdeck_swap'])]);
-  await sendLaunch(name, provider, launch);
-  return { booted: scheduleBoot(name, { seed, provider }).catch(() => {}) }; // settles once the seed is in
+  const line = await sendLaunch(name, provider, launch);
+  return { booted: scheduleBoot(name, { seed, provider, line }).catch(() => {}) }; // settles once the seed is in
 }
 
 // Toggle tmux mouse mode + ensure a large scrollback. With mouse ON the browser

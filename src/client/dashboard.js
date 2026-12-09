@@ -213,6 +213,7 @@ function hubNav() {
 // Derive a friendly status from Claude's reported state (claude agents --json).
 function statusOf(s) {
   if (s.switching) return { text: 'switching CLI', cls: 'live' };
+  if (s.exited) return { text: 'CLI exited', cls: 'attn' };
   if (s.outOfUsage) return { text: s.outOfUsage === 'login' ? 'signed out' : 'out of usage', cls: 'attn' };
   if (s.waitingFor) return { text: /perm/i.test(s.waitingFor) ? 'needs permission' : 'needs you', cls: 'attn' };
   if (s.claudeStatus === 'busy') return { text: 'working', cls: 'live' };
@@ -589,11 +590,12 @@ function wireActiveCards(container) {
         location.href = `/terminal.html?session=${encodeURIComponent(r.name)}`;
       } catch (err) { toast(err.message, { kind: 'error' }); }
     });
-    el.querySelectorAll('.cont-btn, .back-btn').forEach((b) => b.addEventListener('click', async (e) => {
+    el.querySelectorAll('.cont-btn, .back-btn, .relaunch-btn').forEach((b) => b.addEventListener('click', async (e) => {
       e.stopPropagation();
       b.disabled = true;
       try {
-        const r = b.dataset.kind
+        const r = b.classList.contains('relaunch-btn') ? await api(`/api/sessions/${name}/relaunch`, { method: 'POST' })
+          : b.dataset.kind
           ? await api(`/api/sessions/${name}/continue`, { method: 'POST', body: JSON.stringify({ kind: b.dataset.kind }) })
           : await api(`/api/sessions/${name}/back`, { method: 'POST' });
         location.href = `/terminal.html?session=${encodeURIComponent(r.name)}`;
@@ -637,6 +639,7 @@ function cardHtml(s) {
       ${modeChip(s)}
       <span class="faint">${s.attached ? 'attached, ' : ''}${fmtTime(s.lastActivity)}</span>
       <div class="spacer"></div>
+      ${s.exited ? `<button class="burn-pill relaunch-btn" title="Its CLI quit. Start it again here, on the conversation it last ran.">Relaunch</button>` : ''}
       ${s.parked ? `<button class="burn-pill main-btn" title="${esc(parkedTip(s))}">Back to main</button>` : ''}
       ${continueTargets(s, cfg.providers).map((p) => `<button class="burn-pill cont-btn" data-kind="${esc(p.kind)}">Continue on ${esc(p.label)}</button>`).join('')}
       ${s.swap ? `<span class="faint" title="Its own plan ran out. It goes back with what was done once the plan resets.">${esc(swapText(s, cfg.providers))}</span><button class="burn-pill back-btn">${esc(backText(s, cfg.providers))}</button>` : ''}
