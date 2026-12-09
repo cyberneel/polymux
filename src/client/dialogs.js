@@ -34,10 +34,14 @@ addEventListener('keydown', (e) => {
     if (e.shiftKey ? i <= 0 : i < 0 || i === f.length - 1) { e.preventDefault(); f[e.shiftKey ? f.length - 1 : 0].focus(); }
   }
 }, true);
-// Inside the FridayOS hub: Ctrl+~ goes to the next app; the hub can't hear keys in this (cross-origin) frame, so
+// Inside the FridayOS hub: Ctrl+~ goes to the next app and ⌥A summons Friday; the hub can't hear keys in this (cross-origin) frame, so
 // pass it up. Capture phase on window, so the terminal never types it.
 if (parent !== window) addEventListener('keydown', (e) => {
   if (e.code === 'Backquote' && e.ctrlKey && !e.altKey && !e.metaKey) {
     e.preventDefault(); e.stopImmediatePropagation(); parent.postMessage({ hub: 'next' }, '*');
+  }
+  // ⌥A, the hub's Friday key (task-842). e.code: on a Mac e.key is "å". The terminal never sees it in the hub.
+  if (e.code === 'KeyA' && e.altKey && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault(); e.stopImmediatePropagation(); parent.postMessage({ hub: 'summon' }, '*');
   }
 }, true);

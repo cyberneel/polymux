@@ -4,7 +4,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { CanvasAddon } from '@xterm/addon-canvas';
 import './friday-face.js'; // Wisp, Friday's character: a straight copy of friday/web/friday-face.js
-import './drawLayer.js'; // task-830: Friday's marks over this page when it sits in the FridayOS hub
+import { hubCtx, toHub } from './drawLayer.js'; // task-830: Friday's marks over this page when it sits in the FridayOS hub
 import css from './styles.css';
 import { registerServiceWorker, applyUpdate } from './swreg.js';
 import { openShare } from './graph.js';
@@ -467,6 +467,12 @@ function updateLeafHeads() {
   }
 }
 
+// The Friday thread a session reports to, newest first (ids are conv-<micros>, so they sort by age).
+// ponytail: the newest only; a session in several threads opens its latest in the hub's dock.
+const threadOf = (s) => (s?.fridayThreads || []).map((t) => t.url.split('#/t/')[1]).filter(Boolean).sort().at(-1);
+// task-842: tell the hub which thread the open session reports to, so ⌥A opens Friday on it.
+const tellHub = () => hubCtx({ conv: threadOf(sessions.find((s) => s.name === currentSession)) });
+
 // The session the top bar, key bar and uploads act on.
 function setCurrent(name) {
   if (!name || name === currentSession) return;
@@ -478,6 +484,7 @@ function setCurrent(name) {
   renderParked();
   renderSidebar();
   updateLeafHeads();
+  tellHub();
   renderConn();
   saveLayout();
 }
@@ -1037,6 +1044,7 @@ async function refreshSessions() {
     titleEl.textContent = document.title = titleOf(currentSession);
     renderParked();
     renderSidebar();
+    tellHub(); // a thread Friday linked since
     updateLeafHeads();
   } catch { /* */ }
 }
@@ -1122,6 +1130,11 @@ function openWispMenu(b) {
   m.style.top = `${r.bottom + 4}px`;
   m.style.left = `${r.left}px`;
   document.body.appendChild(m);
+  // In the FridayOS hub a thread opens in its Friday dock, beside the session, instead of a new tab (task-842).
+  m.addEventListener('click', (e) => {
+    const conv = e.target.closest('a')?.href.split('#/t/')[1];
+    if (conv && toHub({ hub: 'summon', conv })) e.preventDefault();
+  });
   const close = (e) => {
     if (e.type === 'keydown' ? e.key !== 'Escape' : m.contains(e.target) && !e.target.closest('a')) return;
     m.remove();

@@ -183,11 +183,15 @@ addEventListener('resize', redraw);
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && st.marks.length) clearDraw(); });
 
 // Only the hub that said hello (frame-ancestors decides who can frame us) may ask or draw.
-let hubAt = '';
+let hubAt = '', ctx = {};
+// To the hub that said hello; false when there's none (not framed, or not yet).
+export function toHub(msg) { if (!hubAt) return false; parent.postMessage(msg, hubAt); return true; }
+// task-842: the Friday thread this page is about ({conv}, the open session's; {} for none), so the hub's ⌥A opens it.
+export function hubCtx(c) { if (JSON.stringify(c) === JSON.stringify(ctx)) return; ctx = c; toHub({ hub: 'ctx', ...ctx }); }
 if (parent !== window) addEventListener('message', (e) => {
   const d = e.source === parent && e.data;
   if (!d) return;
-  if (d.hub === 'hello') hubAt = e.origin;
+  if (d.hub === 'hello') { hubAt = e.origin; toHub({ hub: 'ctx', ...ctx }); }
   if (e.origin !== hubAt) return;
   if (d.hub === 'screen?') parent.postMessage({ hub: 'screen', items: screenList() }, hubAt);
   else if (d.hub === 'draw') drawSteps(d);
