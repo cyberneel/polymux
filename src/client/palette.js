@@ -5,9 +5,10 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 /** items(): [{ label, meta?, keys?, run }] — sessions first, then commands. */
 export function installPalette(items) {
   // Capture phase on window, so the terminal never types it. ⌥K by physical key: a Mac's ⌥K is "˚".
-  // Ctrl+K stays the shell's kill-line.
+  // ponytail: Ctrl+K too, so the terminal loses kill-line (Ctrl+U still clears the line); people expect Ctrl+K here.
   addEventListener('keydown', (e) => {
-    const k = e.code === 'KeyK' && !e.shiftKey && ((e.metaKey && !e.ctrlKey && !e.altKey) || (e.altKey && !e.ctrlKey && !e.metaKey));
+    const mods = [e.metaKey, e.ctrlKey, e.altKey].filter(Boolean).length;
+    const k = e.code === 'KeyK' && !e.shiftKey && mods === 1;
     if (!k || document.querySelector('.palette')) return;
     e.preventDefault(); e.stopImmediatePropagation();
     if (hubAt) parent.postMessage({ hub: 'palette' }, hubAt); else open(items);

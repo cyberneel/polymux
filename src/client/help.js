@@ -39,7 +39,7 @@ const SECTIONS = [
 
   ['Find and organize', `
     <p>The status tiles up top double as tab switches. <b>Search</b> matches title, directory and
-    git branch instantly. <b>⌘K</b> or <b>Alt+K</b>, on any page, jumps to a Deep Session or runs a command
+    git branch instantly. <b>Ctrl+K</b>, <b>⌘K</b> or <b>Alt+K</b>, on any page (the terminal too), jumps to a Deep Session or runs a command
     (new, resume, a tab, the sidebar, light or dark). Switch between <b>Grid</b>, <b>List</b> and <b>Group</b>; Group collapses by
     directory so you can scan many at once.</p>`],
 

@@ -74,7 +74,7 @@ browser (xterm.js)  ──ws──▶  Node/Fastify  ──node-pty──▶  tm
   it left, right, top or bottom, or to replace a pane. Drag a divider to resize; **×** closes the
   pane and the session keeps running. **Alt+arrows** move between panes. Each browser tab keeps its
   layout across reloads; phones stay one pane.
-- **Command palette** — **⌘K** or **Alt+K**, on the dashboard or in the terminal, jumps to any
+- **Command palette** — **Ctrl+K**, **⌘K** or **Alt+K**, on the dashboard or in the terminal, jumps to any
   session or runs a command (new, resume, a tab, the sidebar, light or dark).
 - **Sessions Friday runs** — the Wisp, Friday's mark, flags a session Friday started or reports to.
   In the terminal sidebar it takes the status dot's place; click it to list the Friday threads the
