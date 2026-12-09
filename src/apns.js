@@ -8,6 +8,7 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { homedir } from 'node:os';
 import { config } from './config.js';
+import { writeAtomic } from './atomic.js';
 
 const FILE = process.env.POLYMUX_APNS_FILE || join(homedir(), '.claude', 'cc-deck', 'apns.json');
 const HOSTS = { sandbox: 'https://api.sandbox.push.apple.com', production: 'https://api.push.apple.com' };
@@ -19,7 +20,7 @@ let devices = null; // [{ token, bundleId, environment, at }]
 const load = async () => (devices ??= await readFile(FILE, 'utf8').then(JSON.parse).catch(() => []));
 async function save() {
   await mkdir(dirname(FILE), { recursive: true });
-  await writeFile(FILE, JSON.stringify(devices, null, 2), { mode: 0o600 });
+  await writeAtomic(FILE, JSON.stringify(devices, null, 2), { mode: 0o600 });
 }
 
 const bad = (m) => Object.assign(new Error(m), { statusCode: 400 });

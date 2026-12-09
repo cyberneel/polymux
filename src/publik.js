@@ -12,6 +12,7 @@ import { arch, homedir, hostname, platform } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
+import { writeAtomicSync } from "./atomic.js";
 
 export const APP_SLUG = "polymux";
 export const APP_VERSION = "0.1.1";
@@ -53,7 +54,7 @@ export function readCredential() {
 function writeCredential(c) {
   const file = credentialPath();
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify(c ?? {}, null, 2), { mode: 0o600 });
+  writeAtomicSync(file, JSON.stringify(c ?? {}, null, 2), { mode: 0o600 });
   chmodSync(file, 0o600);
 }
 /** The person's answer to the plan screen. Settings call it to change the answer; null asks again at the next start. */

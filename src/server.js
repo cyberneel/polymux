@@ -78,6 +78,7 @@ import { getUsage } from './usage.js';
 import { registerPublikRoute, getWallet, runGate, required as publikRequired } from './publik-deck.js';
 import { ensureSignedIn, readCredential, resolveProvider } from './publik.js';
 import { getPricing } from './pricing.js';
+import { writeAtomic } from './atomic.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const publicDir = join(__dirname, '..', 'public');
@@ -478,7 +479,7 @@ const readLook = () => readFile(LOOK_FILE, 'utf8').then((t) => (t.trim() === 'bo
 app.post('/api/look', async (req) => {
   const look = req.body?.look === 'bold' ? 'bold' : 'soft';
   await mkdir(dirname(LOOK_FILE), { recursive: true });
-  await writeFile(LOOK_FILE, look);
+  await writeAtomic(LOOK_FILE, look);
   return { look };
 });
 

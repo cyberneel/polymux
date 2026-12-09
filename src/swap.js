@@ -14,6 +14,7 @@ import { relaunch } from './tmux.js';
 import { swr } from './swr.js';
 import { config } from './config.js';
 import { buildHandoffFile, summarize } from './handoff.js';
+import { writeAtomic } from './atomic.js';
 
 const exec = promisify(execFile);
 const DIR = join(homedir(), '.claude', 'cc-deck');
@@ -31,7 +32,7 @@ export async function setPrefs(p) {
   const next = { ...(await prefs()) };
   for (const k of ['auto', 'publik']) if (typeof p?.[k] === 'boolean') next[k] = p[k];
   await mkdir(DIR, { recursive: true });
-  await writeFile(PREFS, JSON.stringify(next));
+  await writeAtomic(PREFS, JSON.stringify(next));
   prefsP = Promise.resolve(next);
   return next;
 }

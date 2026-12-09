@@ -21,6 +21,7 @@ import { attachAgents, deckStatus } from './agents.js';
 import { switching } from './swap.js';
 import { listTabs, claimTab, releaseTab } from './browser.js';
 import { proactiveSet } from './origin.js';
+import { writeAtomic } from './atomic.js';
 
 const exec = promisify(execFile);
 
@@ -328,7 +329,7 @@ async function getContext(sessionId, format, maxChars, allowStale = false) {
         for (const k of keys.slice(0, Math.max(0, keys.length - 50))) delete saved[k];
         try {
           await mkdir(dirname(SUMMARY_FILE), { recursive: true });
-          await writeFile(SUMMARY_FILE, JSON.stringify(saved), { mode: 0o600 });
+          await writeAtomic(SUMMARY_FILE, JSON.stringify(saved), { mode: 0o600 });
         } catch { /* best effort — still cached in memory */ }
         return s;
       }).finally(() => inflightSummaries.delete(key)); // a failed summary is never saved
@@ -361,7 +362,7 @@ export async function setFridayLink(l) {
   if (fridayLink?.url === l.url && fridayLink.token === l.token) return;
   fridayLink = { url: l.url, token: l.token };
   await mkdir(dirname(FRIDAY_LINK), { recursive: true });
-  await writeFile(FRIDAY_LINK, JSON.stringify(fridayLink), { mode: 0o600 });
+  await writeAtomic(FRIDAY_LINK, JSON.stringify(fridayLink), { mode: 0o600 });
 }
 async function askFriday(args) {
   try {

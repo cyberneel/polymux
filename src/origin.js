@@ -9,6 +9,7 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { homedir } from 'node:os';
 import './config.js'; // loads .env and the old CCDECK_* names before the env reads below
+import { writeAtomic } from './atomic.js';
 
 const FILE = process.env.POLYMUX_ORIGIN_FILE
   || join(homedir(), '.claude', 'cc-deck', 'proactive-sessions.json');
@@ -27,5 +28,5 @@ export async function markProactive(ids) {
   for (const id of ids) if (id && !set.has(id)) { set.add(id); changed = true; }
   if (!changed) return;
   await mkdir(dirname(FILE), { recursive: true });
-  await writeFile(FILE, JSON.stringify([...set]), 'utf8');
+  await writeAtomic(FILE, JSON.stringify([...set]), 'utf8');
 }

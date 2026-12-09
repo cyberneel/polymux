@@ -11,6 +11,7 @@ import { listSessions, killSession, createSession, newSessionName } from './tmux
 import { getAgents, matchAgents } from './agents.js';
 import { findTranscriptFile } from './graph.js';
 import { runsClaude, isPlain } from './providers/index.js';
+import { writeAtomic } from './atomic.js';
 
 const FILE = process.env.POLYMUX_QUEUE_FILE || join(homedir(), '.claude', 'cc-deck', 'queue.json');
 const MAX_QUEUE = 10;
@@ -124,7 +125,7 @@ export async function ensureSlot() {
 
 const save = async () => {
   await mkdir(dirname(FILE), { recursive: true });
-  await writeFile(FILE, JSON.stringify(queue), { mode: 0o600 }); // holds Friday's briefs
+  await writeAtomic(FILE, JSON.stringify(queue), { mode: 0o600 }); // holds Friday's briefs
 };
 
 // Start now, or queue when the deck is full → { name, queued } (queued = place in line).
