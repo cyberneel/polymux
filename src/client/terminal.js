@@ -4,6 +4,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { CanvasAddon } from '@xterm/addon-canvas';
 import './friday-face.js'; // Wisp, Friday's character: a straight copy of friday/web/friday-face.js
+import './drawLayer.js'; // task-830: Friday's marks over this page when it sits in the FridayOS hub
 import css from './styles.css';
 import { registerServiceWorker, applyUpdate } from './swreg.js';
 import { openShare } from './graph.js';
