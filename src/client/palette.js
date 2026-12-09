@@ -5,13 +5,30 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 /** items(): [{ label, meta?, keys?, run }] — sessions first, then commands. */
 export function installPalette(items) {
   // Capture phase on window, so the terminal never types it. ⌥K by physical key: a Mac's ⌥K is "˚".
+  // Ctrl+K stays the shell's kill-line.
   addEventListener('keydown', (e) => {
     const k = e.code === 'KeyK' && !e.shiftKey && ((e.metaKey && !e.ctrlKey && !e.altKey) || (e.altKey && !e.ctrlKey && !e.metaKey));
     if (!k || document.querySelector('.palette')) return;
     e.preventDefault(); e.stopImmediatePropagation();
-    open(items);
+    if (hubAt) parent.postMessage({ hub: 'palette' }, hubAt); else open(items);
   }, true);
+  // In the FridayOS hub ⌘K is the hub's palette, one search over every app (task-799): it asks each app for its
+  // hits ({hub:'find'}) and a pick runs one here ({hub:'pick'}, same n).
+  let found = { n: -1, items: [] };
+  addEventListener('message', async (e) => {
+    if (e.source !== parent || parent === window) return;
+    const d = e.data || {};
+    if (d.hub === 'hello') hubAt = e.origin;
+    if (e.origin !== hubAt) return;
+    if (d.hub === 'find' && typeof d.q === 'string') {
+      const q = d.q.trim().toLowerCase().slice(0, 200), all = await items();
+      found = { n: d.n, items: all.filter((i) => `${i.label} ${i.meta || ''}`.toLowerCase().includes(q)).slice(0, 8) };
+      parent.postMessage({ hub: 'found', n: d.n, items: found.items.map((i) => ({ label: i.label, sub: i.meta || '' })) }, hubAt);
+    }
+    if (d.hub === 'pick' && found.n === d.n) found.items[d.i]?.run();
+  });
 }
+let hubAt = '';
 
 async function open(items) {
   const bg = document.createElement('div');
