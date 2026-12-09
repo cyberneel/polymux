@@ -44,6 +44,16 @@ export async function initServer() {
   await tmux(['set-option', '-g', 'set-clipboard', 'on']).catch(() => {});
   // Pass the browser tab's focus/blur through, so Neovim's autoread and gitsigns refresh on return.
   await tmux(['set-option', '-g', 'focus-events', 'on']).catch(() => {});
+  // tmux's own right-click menus (Kill, Respawn, Split, Swap, switch session) change sessions behind
+  // Polymux's back (2026-12-09: Respawn, next to Kill, wiped a session's CLI). Right-click on a pane
+  // only goes to the app now, like left-click; the status line's menus go away.
+  for (const k of ['MouseDown3Pane', 'M-MouseDown3Pane']) {
+    await tmux(['bind-key', '-T', 'root', k, 'select-pane', '-t', '=', '\\;', 'send-keys', '-M']).catch(() => {});
+  }
+  for (const k of ['MouseDown3Status', 'MouseDown3StatusLeft', 'MouseDown3StatusRight']) {
+    for (const m of ['', 'M-']) await tmux(['unbind-key', '-T', 'root', m + k]).catch(() => {});
+  }
+  await tmux(['unbind-key', '-T', 'root', 'MouseDown1Control9']).catch(() => {}); // tmux 3.7's border "Kill pane?" button
 }
 
 // Polymux color palette (kept in sync with src/client/styles.css).

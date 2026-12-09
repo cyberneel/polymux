@@ -22,7 +22,7 @@ process.stdin.setRawMode(true); process.stdin.resume(); process.stdout.write('\\
 let buf = ''; process.stdin.on('data', (d) => { buf += d; if (buf.includes('\\r')) { log('line:' + buf.replace(/\\r/g, '')); buf = ''; } if (buf.includes('\\u0004')) process.exit(0); });`);
 process.env.POLYMUX_LAUNCH = `node ${join(dir, 'cli.cjs')}`;
 
-const { createSession, listSessions, relaunch, rememberLive } = await import('../src/tmux.js');
+const { createSession, listSessions, relaunch, rememberLive, initServer } = await import('../src/tmux.js');
 const tmux = (...a) => execFileSync('tmux', ['-L', process.env.POLYMUX_TMUX_SOCKET, ...a], { stdio: 'pipe' });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (name) => (existsSync(join(dir, `${name}.log`)) ? readFileSync(join(dir, `${name}.log`), 'utf8') : '');
@@ -66,4 +66,12 @@ test('one that keeps quitting stops after three launches and shows as exited; Re
   // The user quits it later: the exit mark makes it read as exited straight away.
   tmux('send-keys', '-t', name, 'C-d');
   assert.ok(await until(async () => (await session(name))?.exited, 5000));
+});
+
+test("tmux's right-click menus (Kill, Respawn, ...) are gone; right-click still reaches the app", async () => {
+  await initServer();
+  const keys = tmux('list-keys', '-T', 'root').toString();
+  assert.doesNotMatch(keys, /MouseDown3Status/);
+  assert.doesNotMatch(keys, /kill-pane|respawn-pane|kill-window|kill-session/);
+  assert.match(keys, / MouseDown3Pane +select-pane -t = \\; send-keys -M\n/);
 });
