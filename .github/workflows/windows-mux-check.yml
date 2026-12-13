@@ -25,9 +25,11 @@ jobs:
       - run: npm ci
       - name: Get psmux, checked against its published hash
         shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           $zip = "$env:RUNNER_TEMP\psmux.zip"
-          Invoke-WebRequest "https://github.com/psmux/psmux/releases/download/${{ matrix.psmux.tag }}/psmux-${{ matrix.psmux.tag }}-windows-x64.zip" -OutFile $zip
+          gh release download ${{ matrix.psmux.tag }} -R psmux/psmux -p psmux-${{ matrix.psmux.tag }}-windows-x64.zip -O $zip
+          if ($LASTEXITCODE) { throw 'psmux download failed' }
           if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne '${{ matrix.psmux.sha }}') { throw 'psmux hash mismatch' }
           Expand-Archive $zip "$env:RUNNER_TEMP\psmux"
           $exe = Get-ChildItem "$env:RUNNER_TEMP\psmux" -Recurse -Filter *.exe; $exe | Format-Table FullName, Length
