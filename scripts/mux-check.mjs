@@ -124,9 +124,16 @@ try {
   await check('typing in the browser reaches the CLI', async () => { const at = hex(A).length; p1.write('zq'); await until(() => hex(A).length - at >= 4, 5000); return hex(A).slice(at) === '7a71' || hex(A).slice(at); });
   await check('arrow keys in the browser reach the CLI', async () => { const at = hex(A).length; p1.write('\x1b[A'); await until(() => hex(A).length > at, 5000); await sleep(200); return /^1b(5b|4f)41$/.test(hex(A).slice(at)) || `got "${hex(A).slice(at)}"`; });
   await check('a pasted block reaches the CLI', async () => { const at = hex(A).length; p1.write('\x1b[200~two words\x1b[201~'); await until(() => Buffer.from(hex(A).slice(at), 'hex').toString().includes('two words'), 5000); const got = Buffer.from(hex(A).slice(at), 'hex').toString(); return got.includes('two words') || JSON.stringify(got); });
-  await check('a second client can attach, and both count', async () => { p2 = attach(); const n = await until(async () => { const v = (await row(A)).session_attached; return v === '2' && v; }, 8000); return !!n || (await row(A)).session_attached; });
+  // Phone and desktop on one session. psmux reports session_attached as 1 for any number; Polymux only asks if it is above 0.
+  await check('a second browser draws the same session', async () => { p2 = attach(); return !!(await until(() => p2.out.length > 200 && /ready|❯/.test(p2.out), 8000)) || `${p2.out.length} bytes: ${JSON.stringify(p2.out.slice(0, 200))}`; });
+  await check('both browsers can type, and both see it', async () => {
+    const at = hex(A).length, o1 = p1.out.length, o2 = p2.out.length; p2.write('Q'); await until(() => hex(A).length - at >= 2, 5000); p1.write('W'); await until(() => hex(A).length - at >= 4, 5000);
+    const seen = await until(() => /W/.test(p1.out.slice(o1)) && /W/.test(p2.out.slice(o2)) && /Q/.test(p1.out.slice(o1)), 5000);
+    return (hex(A).slice(at) === '5157' && !!seen) || { keys: hex(A).slice(at), p1: p1.out.slice(o1).slice(-120), p2: p2.out.slice(o2).slice(-120) };
+  });
+  await check('one browser closing leaves the other working', async () => { p2.kill(); await sleep(1500); const at = hex(A).length; p1.write('E'); await until(() => hex(A).length > at, 5000); const n = Number((await row(A)).session_attached); return (hex(A).slice(at) === '45' && n > 0) || { key: hex(A).slice(at), attached: n }; });
   await check('client_activity is a time', async () => { const v = (await tmux('list-clients', '-t', A, '-F', '#{client_activity}')).trim().split(/\s+/).map(Number); return v.every((x) => x > 1e9) || v; });
-  await check('closing the browser leaves the session running', async () => { p1?.kill(); p2?.kill(); const n = await until(async () => (await row(A))?.session_attached === '0', 8000); const at = hex(A).length; await tmux('send-keys', '-t', A, 'k'); await until(() => hex(A).length > at, 4000); return (!!n && hex(A).slice(at) === '6b') || { detached: !!n, key: hex(A).slice(at) }; });
+  await check('closing the browser leaves the session running', async () => { p1?.kill(); const n = await until(async () => (await row(A))?.session_attached === '0', 8000); const at = hex(A).length; await tmux('send-keys', '-t', A, 'k'); await until(() => hex(A).length > at, 4000); return (!!n && hex(A).slice(at) === '6b') || { detached: !!n, key: hex(A).slice(at) }; });
 
   await check('the exit mark is set when the CLI quits', async () => { await tmux('send-keys', '-t', A, 'C-d'); const v = await until(() => opt(A, '@ccdeck_exit'), 10_000); return v === '1' || `"${v}"; pane: ${(await tmux('capture-pane', '-p', '-t', A)).trim().slice(-300)}`; });
   await check('and only on its own session', async () => (await opt(B, '@ccdeck_exit')) === '' || 'it landed on the other session');

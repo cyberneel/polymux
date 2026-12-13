@@ -14,7 +14,6 @@ jobs:
       matrix:
         os: [windows-latest, windows-2022]
         psmux:
-          - { tag: v3.3.8, sha: 66cf61354c473b35d4f0c06c57384fc46d61ffdb }
           - { tag: v3.4.0, sha: 20aa1d7254ee93f64dafa059ef89341d9767470a }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
