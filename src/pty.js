@@ -86,7 +86,9 @@ export function attachHandler(socket, req) {
       cols,
       rows,
       cwd: homedir(),
-      env: { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' },
+      // psmux asks its terminal for these colours (TERM_OPTS in client/terminal.js) on every attach, and the
+      // end of the browser's answer could land in the session as typed text. Told here, it doesn't ask.
+      env: { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor', ...(WIN && { PSMUX_HOST_COLORS: 'fg=ffffff,bg=000000,dark=1' }) },
     });
   } catch (err) {
     socket.send(`\r\n[polymux] failed to attach: ${err.message}\r\n`);

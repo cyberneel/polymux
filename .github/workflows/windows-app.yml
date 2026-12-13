@@ -79,6 +79,13 @@ jobs:
           $exe = "$env:LOCALAPPDATA\Polymux\polymux-desktop.exe"
           if (!(Test-Path $exe)) { Get-ChildItem "$env:LOCALAPPDATA\Polymux"; throw 'not installed' }
           "EXE=$exe" | Out-File $env:GITHUB_ENV -Append
+      # How app-check.mjs reaches the app's page. These machines run everything as administrator, and there
+      # WebView2 takes this from a machine policy only, not from the environment (WebView2Feedback #5640).
+      - name: Open the app's debugging port
+        run: |
+          $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item $key -Force | Out-Null
+          Set-ItemProperty $key 'polymux-desktop.exe' '--remote-debugging-port=9333'
       - name: Use it, with sessions on Windows
         run: node scripts/app-check.mjs $env:EXE windows shots
       - name: Update it while it runs, then uninstall it while it runs

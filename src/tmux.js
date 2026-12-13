@@ -148,6 +148,10 @@ export async function listSessions() {
     const [name, attached, activity, created, title, dir, cmd, resume, panePid, kind, origin, paneTitle, outAct, swap, last, exitMark] = line.trimEnd().split(SEP);
     const paneCmd = cmd?.replace(/\.exe$/i, '');
     if (!isManagedName(name)) continue;
+    const cli = !getProvider(kind).plain;
+    // psmux names the deepest program in the pane, so a shell that Claude runs a command in would look
+    // like Claude had quit. On Windows only the exit mark tells, and every launch there sets it.
+    const paneCommand = (WIN && cli && !exitMark && isShell(paneCmd) ? kind || DEFAULT_KIND : paneCmd) || '';
     sessions.push({
       name,
       attached: attached === '1' || Number(attached) > 0,
@@ -156,7 +160,7 @@ export async function listSessions() {
       created: Number(created) * 1000 || null,
       title: title || name.slice(config.prefix.length),
       dir: dir || '',
-      paneCommand: paneCmd || '',
+      paneCommand,
       resumedFrom: resume || null,
       panePid: Number(panePid) || null,
       kind: kind || DEFAULT_KIND, // which CLI (claude|codex); older sessions default to claude
@@ -167,7 +171,7 @@ export async function listSessions() {
       lastLive: last || null,
       // Its CLI quit and the pane sits at the shell (the UI offers Relaunch). A session launched
       // before the exit mark existed counts once it's past its boot.
-      exited: !getProvider(kind).plain && isShell(paneCmd) && (!!exitMark || Date.now() - Number(created) * 1000 > 30_000),
+      exited: cli && isShell(paneCommand) && (!!exitMark || Date.now() - Number(created) * 1000 > 30_000),
     });
   }
   sessions.sort((a, b) => (b.lastActivity || 0) - (a.lastActivity || 0));

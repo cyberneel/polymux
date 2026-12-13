@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const home = mkdtempSync(join(tmpdir(), 'publik-test-'));
-Object.assign(process.env, { HOME: home, USERPROFILE: home, LOCALAPPDATA: join(home, 'AppData', 'Local'), XDG_CONFIG_HOME: join(home, '.config'), POLYMUX_SECRET: 's', PUBLIK_ORIGIN: 'https://publik.test', PUBLIK_APP_TOKEN: 'pat_test' });
+Object.assign(process.env, { HOME: home, USERPROFILE: home, LOCALAPPDATA: join(home, '.config'), XDG_CONFIG_HOME: join(home, '.config'), POLYMUX_SECRET: 's', PUBLIK_ORIGIN: 'https://publik.test', PUBLIK_APP_TOKEN: 'pat_test' });
 for (const k of ['PUBLIK_API_KEY', 'DO_NOT_TRACK', 'PUBLIK_TELEMETRY']) delete process.env[k];
 const { fold, sessionToken, registerPublikRoute, runGate, required } = await import('../src/publik-deck.js');
 const { default: Fastify } = await import('fastify');
@@ -102,7 +102,7 @@ test('Use Publik models: the gate from the browser, then the install key wins; C
     st = await waitFor((x) => x.state === 'connected'); // no pay screen: publik is the choice
 
     const cred = join(home, '.config', 'publik', 'apps', 'polymux.json');
-    assert.equal(statSync(cred).mode & 0o777, 0o600);
+    if (process.platform !== 'win32') assert.equal(statSync(cred).mode & 0o777, 0o600); // Windows: the user folder's own permissions
     assert.equal(JSON.parse(readFileSync(cred, 'utf8')).choice, 'publik');
     await new Promise((r) => setImmediate(r));
     assert.deepEqual(events, ['app_opened']);

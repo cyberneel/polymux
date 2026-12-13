@@ -63,6 +63,7 @@ try {
 
   const home = (await api('/api/files')).path;
   const { name, error } = await api('/api/sessions', 'POST', { dir: home, title: 'My first session' });
+  const find = async () => (await api('/api/sessions')).sessions.find((s) => s.name === name);
   check('a session starts', name, error);
   await run(`location.href = '/terminal.html?session=${name}'`).catch(() => {});
   await until(() => run(`!!document.querySelector('.xterm-helper-textarea')`));
@@ -78,10 +79,19 @@ try {
   await dashboard(); await sleep(2500);
   await shot('4-dashboard');
 
+  const { panePid } = await find();
   check('the page has no way to start programs', await run(`window.__TAURI__ ? window.__TAURI__.core.invoke('start', { place: 'windows' }).then(() => false, () => true) : true`));
 
-  const visible = () => execFileSync('powershell.exe', ['-NoProfile', '-Command', `(Get-Process -Id ${app.pid}).MainWindowHandle`]).toString().trim() !== '0';
-  execFileSync('powershell.exe', ['-NoProfile', '-Command', `(Get-Process -Id ${app.pid}).CloseMainWindow()`]);
+  // By its title: the app has a hidden window of its own too, which is what Get-Process finds.
+  const win32 = (call) => execFileSync('powershell.exe', ['-NoProfile', '-Command', `
+    $u = Add-Type -PassThru -Name U -Namespace W -MemberDefinition '
+      [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
+      [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+      [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);'
+    $h = $u::FindWindow([NullString]::Value, 'Polymux'); ${call}`]).toString().trim();
+  const visible = () => win32('$u::IsWindowVisible($h)') === 'True';
+  check('its window is showing', visible());
+  win32('$u::PostMessage($h, 0x10, 0, 0)'); // WM_CLOSE, what its X does
   check('closing the window hides it', await until(() => !visible(), 10));
   check('and Polymux keeps running', app.exitCode === null && await healthy());
   launch(); // a second start only shows the first one
@@ -94,8 +104,8 @@ try {
 
   app = launch();
   check('the next start goes straight to the dashboard', await dashboard(), await text().catch(String));
-  const back = (await api('/api/sessions')).sessions.find((s) => s.name === name);
-  check('and the session is still running', back && !back.exited, JSON.stringify(back));
+  const back = await find();
+  check('and the session is still running', back && !back.exited && back.panePid === panePid, `was ${panePid}, now ${JSON.stringify(back)}`);
   check('with what was on its screen', /polymux-/.test(await preview()), await preview());
   await shot('5-back');
 } catch (e) {
