@@ -227,6 +227,48 @@ async function waitPane(name, test, ms) {
   return false;
 }
 
+// Did the CLI take a typed seed? 'taken' (working, asking, or the text sits above the prompt),
+// 'typed' (seen at or below the prompt, or the prompt can't be found: Enter is safe there, as
+// an Enter on an empty prompt does nothing) or 'lost' (no trace anywhere: only then retype).
+// `pane` is the visible screen only (-J): a CLI that wipes its screen must not count as having the brief.
+export function seedState(pane, text) {
+  if (/esc to (interrupt|cancel)/i.test(pane) || menuOptions(pane).length) return 'taken';
+  const lines = String(pane || '').split('\n');
+  const head = String(text).split('\n').find((l) => l.trim())?.trim().slice(0, 30) || '';
+  const seen = (l) => (head && l.includes(head)) || /\[Pasted/i.test(l);
+  const at = Math.max(lines.findLastIndex((l) => /^\s*[│┃]?\s*[❯›>]\s/.test(l)), 0); // the input row: ❯ Claude, › Codex, > agy
+  if (lines.slice(0, at).some(seen)) return 'taken';
+  return lines.slice(at).some(seen) ? 'typed' : 'lost';
+}
+
+// Type the seed and make sure the CLI took it: Enter again if it sits unsent, type it again if
+// it is gone. On 2026-12-12 a Deep Session's brief, typed just after its /rename, left no trace
+// in the pane or transcript; the session sat at an empty prompt and Friday said it had started.
+// Marks the session @ccdeck_seed ok|failed for create_session to report.
+// ponytail: an 8s look per try; a CLI that draws buffered keys later than that gets the brief twice.
+async function deliverSeed(name, text) {
+  let state = 'lost';
+  for (let i = 0; i < 3 && state !== 'taken'; i++) {
+    if (state === 'lost') await pasteSubmit(name, text);
+    else { await leaveCopyMode(name); await tmux(['send-keys', '-t', name, 'Enter']).catch(() => {}); }
+    for (const end = Date.now() + 8000; Date.now() < end; await sleep(400)) {
+      state = seedState(await tmux(['capture-pane', '-p', '-J', '-t', name]).catch(() => ''), text);
+      if (state === 'taken') break;
+    }
+  }
+  if (state !== 'taken') console.warn(`[polymux] ${name}: the CLI never took its first message (${state})`);
+  await tmux(['set-option', '-t', name, '@ccdeck_seed', state === 'taken' ? 'ok' : 'failed']).catch(() => {});
+}
+
+// What became of a new session's seed: 'ok', 'failed', or '' while it is still booting (`ms`).
+export async function seedResult(name, ms) {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(1000)) {
+    const v = (await tmux(['show-options', '-t', name, '-qv', '@ccdeck_seed']).catch(() => '')).trim();
+    if (v) return v;
+  }
+  return '';
+}
+
 // Until the screen shows `re`, press Enter again (an Enter on an empty prompt does nothing),
 // but never into a menu, where Enter picks the highlighted option.
 async function confirmSubmit(name, re, tries = 5) {
@@ -298,9 +340,7 @@ async function scheduleBoot(name, { rename, seed, provider, line }) {
         let seedText;
         try { seedText = seed && typeof seed.then === 'function' ? await seed : seed; }
         catch (e) { seedText = `Polymux could not build the context handoff: ${e && e.message ? e.message : e}`; }
-        if (seedText) {
-          await pasteSubmit(name, seedText);
-        }
+        if (seedText) await deliverSeed(name, seedText);
       }
       return;
     }

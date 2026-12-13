@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 // Old cc-deck env names keep working, and the new name wins when both are set.
-for (const k of ['POLYMUX_PASSWORD', 'POLYMUX_MCP_TOKEN_READONLY', 'CCDECK_MCP_TOKEN_READONLY']) delete process.env[k]; // a Polymux session's shell has the real ones set
+// A Polymux session's shell and this checkout's .env have the real ones: '' (not delete) so dotenv can't put them back.
+for (const k of ['POLYMUX_PASSWORD', 'POLYMUX_MCP_TOKEN_READONLY', 'CCDECK_MCP_TOKEN_READONLY']) process.env[k] = '';
 Object.assign(process.env, {
   CCDECK_PASSWORD: 'old', CCDECK_TENANT_ID: 't1', POLYMUX_TENANT_ID: '',
   CCDECK_SECRET: 'old-secret', POLYMUX_SECRET: 'new-secret', CCDECK_SESSION_MCP: 'on',

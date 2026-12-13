@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { trustKey, onPrompt } from '../src/tmux.js';
+import { trustKey, onPrompt, seedState } from '../src/tmux.js';
 import { claude } from '../src/providers/claude.js';
 
 // Claude 2.1.299's trust menu, as a Deep Session showed it on 2026-10-14 (cursor on "No, exit").
@@ -33,4 +33,20 @@ test('onPrompt: only the prompt row that shows the typed line counts', () => {
   assert.equal(onPrompt(booting, line), false);
   assert.equal(onPrompt(booting.replace('Try "write a test for <filepath>"', line), line), true);
   assert.equal(onPrompt('', line), false);
+});
+
+// A seeded brief, as Claude 2.1.346 drew it on 2026-12-12: lost (BLE reel), typed but unsent, sent.
+test('seedState: retype only when the brief left no trace, else Enter or leave it', () => {
+  const brief = 'New reel for @cyber_neel: Bluetooth 6 Channel Sounding.\n\nHook first.';
+  const top = ['❯ /rename BLE Channel Sounding reel', '  ⎿  Session renamed to: BLE Channel Sounding reel', ''];
+  const foot = ['────', '  [PONYTAIL]', '  ⏵⏵ auto mode on (shift+tab to cycle) · ← 1 agent'];
+  const screen = (...mid) => [...top, ...mid, ...foot].join('\n');
+  assert.equal(seedState(screen('────', '❯ '), brief), 'lost');
+  assert.equal(seedState(screen('────', '❯ [Pasted text #1 +10 lines]'), brief), 'typed');
+  assert.equal(seedState(screen('────', '❯ New reel for @cyber_neel: Bluetooth 6'), brief), 'typed');
+  assert.equal(seedState(screen('❯ New reel for @cyber_neel: Bluetooth 6 Channel Sounding.', '● On it.', '────', '❯ '), brief), 'taken');
+  assert.equal(seedState(screen('✢ Puttering…', '────', '❯ ').replace('← 1 agent', 'esc to interrupt'), brief), 'taken');
+  // No prompt row this function knows (another CLI): any trace means Enter, never a second copy.
+  assert.equal(seedState('Working\nNew reel for @cyber_neel: Bluetooth 6 Channel', brief), 'typed');
+  assert.equal(seedState('some other CLI, empty', brief), 'lost');
 });

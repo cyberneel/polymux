@@ -14,7 +14,7 @@ import { buildGraph, buildThread, isSessionId, findTranscriptFile } from './grap
 import { listHistory, isExcludedProjectDir, isHeadless, transcriptMeta } from './history.js';
 import { summarize } from './handoff.js';
 import { addNote, pendingCounts, countNotes, readPending, readPendingMany, consumeNotesSeed, consumeNotesSeedMany, markRead } from './notes.js';
-import { sendText, listSessions, capturePane, answerPrompt, relayText, openMenu, waitState, killSession } from './tmux.js';
+import { sendText, listSessions, capturePane, answerPrompt, relayText, openMenu, waitState, killSession, seedResult } from './tmux.js';
 import { startOrQueue, queued, cancelQueued } from './slots.js';
 import { PROVIDER_KINDS, DEFAULT_KIND, getProvider, providerAvailable, isPlain } from './providers/index.js';
 import { attachAgents, deckStatus } from './agents.js';
@@ -585,7 +585,12 @@ export function createMcpServer({ sessionControl = false, caller = '' } = {}) {
         if (kind && !(await providerAvailable(kind))) { note = ` (${getProvider(kind).label} isn't installed on this deck)`; kind = DEFAULT_KIND; }
         const { name, queued: place } = await startOrQueue({ dir: abs, title, seed: prompt, origin: 'proactive', kind });
         if (place) return text(redact(`Queued Deep Session ${name} in ${abs}${note}: ${FULL(place)}`));
-        return text(redact(`Started Deep Session ${name} in ${abs} running ${getProvider(kind).label}${note}. It's booting; its sessionId will appear shortly via list_recent_sessions.`));
+        // Say what really happened to the brief, so the caller never reports an idle session as working.
+        const seeded = await seedResult(name, 45000);
+        const state = seeded === 'ok' ? 'It has your brief and is working on it.'
+          : seeded === 'failed' ? `But the brief did NOT go in: the session is idle at an empty prompt. Send it with send_to_session (session_id "${title || abs.split('/').pop()}"), or tell the user.`
+          : "It's still booting and hasn't confirmed the brief yet; check it with get_session_context before saying it's working.";
+        return text(redact(`Started Deep Session ${name} in ${abs} running ${getProvider(kind).label}${note}. ${state} Its sessionId will appear shortly via list_recent_sessions.`));
       } catch (e) { return text(`ERROR: could not start Deep Session — ${e.message}`); }
     });
 
