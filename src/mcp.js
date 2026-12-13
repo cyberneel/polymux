@@ -5,11 +5,12 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { readdir, readFile, stat, mkdir, writeFile, open } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 import { homedir } from 'node:os';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { config } from './config.js';
+import { absPath } from './platform.js';
 import { buildGraph, buildThread, isSessionId, findTranscriptFile } from './graph.js';
 import { listHistory, isExcludedProjectDir, isHeadless, transcriptMeta } from './history.js';
 import { summarize } from './handoff.js';
@@ -95,30 +96,42 @@ async function resumePast(session_id, prompt, origin) {
 async function resolveSessionCwd(arg) {
   const id = await resolveTranscriptId(arg);
   // Head+tail meta (cached), not buildGraph: a full parse just for the cwd took ~5s on big transcripts.
-  if (id) { try { const m = await transcriptMeta(await findTranscriptFile(id)); if (m.cwd) return resolve(m.cwd); } catch { /* */ } }
+  if (id) { try { const m = await transcriptMeta(await findTranscriptFile(id)); if (m.cwd) return absPath(m.cwd); } catch { /* */ } }
   const sessions = await liveSessions();
   const val = String(arg || '').trim();
   const s = isSessionId(val)
     ? sessions.find((x) => x.liveSessionId === val || x.resumedFrom === val)
     : pickByTitle(sessions, (x) => x.title, val);
-  return s && s.dir ? resolve(s.dir) : null;
+  return s && s.dir ? absPath(s.dir) : null;
 }
 
 // Files changed/created in the last 24h under `cwd` (deliverable-hunting for a
-// non-git dir; git dirs use `git status` instead). ponytail: shell `find`, not a
-// hand-rolled walk — it's on the box and does the prune + mtime filter in one call.
+// non-git dir; git dirs use `git status` instead).
 async function recentFiles(cwd) {
-  try {
-    // -prune, not -not -path: the latter still descends every node_modules/target tree
-    // (18s on ~/Documents/github → hit the timeout → []); pruned it's <1s.
-    const { stdout } = await exec('find', [cwd,
-      '(', '-name', '.git', '-o', '-name', 'node_modules', '-o', '-name', 'target', '-o', '-name', 'dist',
-      '-o', '-name', '.venv', '-o', '-name', '__pycache__', ')', '-prune',
-      '-o', '-type', 'f', '-mmin', '-1440', '-print'],
-      { timeout: 8000, maxBuffer: 1 << 20 });
-    return stdout.split('\n').filter(Boolean)
-      .map((p) => (p.startsWith(cwd + '/') ? p.slice(cwd.length + 1) : p)).slice(0, 40);
-  } catch { return []; }
+  const out = [], since = Date.now() - 86_400_000;
+  await walk(cwd, { skip: /^(\.git|node_modules|target|dist|\.venv|__pycache__)$/, ms: 8000 }, async (e, p) => {
+    if (e.isFile() && (await stat(p).catch(() => null))?.mtimeMs > since) out.push(p.slice(cwd.length + 1));
+  });
+  return out.slice(0, 40);
+}
+// Every entry under `root`, a level at a time, leaving out (and not entering) the names in `skip`.
+// Not the `find` program: Windows' own is a text search.
+async function walk(root, { skip, depth = Infinity, ms }, visit) {
+  const end = Date.now() + ms;
+  for (let level = [root]; level.length && depth > 0; depth--) {
+    const next = [];
+    while (level.length && Date.now() < end) {
+      await Promise.all(level.splice(0, 64).map(async (dir) => {
+        const ents = await readdir(dir, { withFileTypes: true }).catch(() => []);
+        await Promise.all(ents.filter((e) => !skip.test(e.name)).map((e) => {
+          const p = `${dir}/${e.name}`;
+          if (e.isDirectory()) next.push(p);
+          return visit(e, p);
+        }));
+      }));
+    }
+    level = next;
+  }
 }
 
 const PROJECTS_DIR = join(homedir(), '.claude', 'projects');
@@ -574,7 +587,7 @@ export function createMcpServer({ sessionControl = false, caller = '' } = {}) {
         // Relative (or ~/) paths land under the first root — callers (Friday in a
         // microVM) don't know this host's layout, and resolve() against our cwd
         // would put "friday-sessions/x" outside every root.
-        const abs = isAbsolute(dir) ? resolve(dir) : resolve(config.roots[0], dir.replace(/^~\/?/, ''));
+        const abs = isAbsolute(dir) ? absPath(dir) : absPath(config.roots[0], dir.replace(/^~\/?/, ''));
         if (!config.roots.some((r) => abs === r || abs.startsWith(r + '/'))) {
           return text(`ERROR: could not start Deep Session — ${abs} is outside this deck's roots (${config.roots.join(', ')}). Retry with a folder under one, e.g. friday-sessions/<short-slug>.`);
         }
@@ -621,10 +634,9 @@ export function createMcpServer({ sessionControl = false, caller = '' } = {}) {
       const hits = [];
       for (const root of config.roots) {
         // ponytail: depth 4 + pruned hidden/build dirs (~0.4s on a full home); raise the depth if a folder sits deeper
-        const { stdout } = await exec('find', [root, '-maxdepth', '4',
-          '(', '-name', '.*', '-o', '-name', 'node_modules', '-o', '-name', 'target', '-o', '-name', '__pycache__', '-o', '-name', 'venv', ')',
-          '-prune', '-o', '-type', 'd', '-print'], { timeout: 15000, maxBuffer: 8 << 20 }).catch((e) => ({ stdout: e.stdout || '' }));
-        for (const p of stdout.split('\n')) if (p && norm(p.slice(p.lastIndexOf('/') + 1)).includes(q)) hits.push(p);
+        if (norm(basename(root)).includes(q)) hits.push(root);
+        await walk(root, { skip: /^(\..*|node_modules|target|__pycache__|venv)$/, depth: 4, ms: 15000 },
+          (e, p) => { if (e.isDirectory() && norm(e.name).includes(q)) hits.push(p); });
       }
       // Exact name first, then shallower paths (the project root over its subfolders).
       const exact = (p) => norm(p.slice(p.lastIndexOf('/') + 1)) === q;
@@ -782,7 +794,7 @@ export function createMcpServer({ sessionControl = false, caller = '' } = {}) {
     }, async ({ session_id, path }) => {
       const cwd = await resolveSessionCwd(session_id);
       if (!cwd) return text(`No Deep Session/dir matches "${session_id}".`);
-      const abs = resolve(cwd, path); // absolute `path` overrides cwd; the guard below re-confines it
+      const abs = absPath(cwd, path); // absolute `path` overrides cwd; the guard below re-confines it
       if (abs !== cwd && !abs.startsWith(cwd + '/')) return text(`ERROR: path escapes the Deep Session directory (${cwd}).`);
       try {
         const st = await stat(abs);

@@ -15,6 +15,7 @@ import { swr } from './swr.js';
 import { config } from './config.js';
 import { buildHandoffFile, summarize } from './handoff.js';
 import { writeAtomic } from './atomic.js';
+import { cliArgs } from './platform.js';
 
 const exec = promisify(execFile);
 const DIR = join(homedir(), '.claude', 'cc-deck');
@@ -75,8 +76,8 @@ const PLANS = {
   }, 60_000),
   // ponytail: any spent bucket counts, so a spent Claude/GPT bucket also holds back a Gemini session.
   agy: swr(async () => {
-    const [bin, ...args] = config.agyCommand.split(/\s+/);
-    return some(agyWindows((await exec(bin, [...args, '--print', '/usage'], { timeout: 30_000 })).stdout));
+    const [bin, args, opts] = cliArgs(config.agyCommand, ['--print', '/usage']);
+    return some(agyWindows((await exec(bin, args, { ...opts, timeout: 30_000 })).stdout));
   }, 3 * 60_000),
 };
 const plan = (kind) => (PLANS[kind] ? PLANS[kind]().catch(() => null) : Promise.resolve(null));

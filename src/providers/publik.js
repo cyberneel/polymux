@@ -24,6 +24,6 @@ export const publik = {
   },
   // The real key stays in the deck; the CLI gets a token that only this session's route accepts.
   launchEnv(name) {
-    return `ANTHROPIC_BASE_URL='http://127.0.0.1:${config.port}/publik/${name}' ANTHROPIC_AUTH_TOKEN='${sessionToken(name)}' CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 `;
+    return { ANTHROPIC_BASE_URL: `http://127.0.0.1:${config.port}/publik/${name}`, ANTHROPIC_AUTH_TOKEN: sessionToken(name), CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' };
   },
 };

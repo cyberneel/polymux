@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 // Notes live under ~/.claude: a scratch HOME, so nothing lands in the real one.
-process.env.HOME = mkdtempSync(join(tmpdir(), 'ccdeck-notes-'));
+process.env.HOME = process.env.USERPROFILE = mkdtempSync(join(tmpdir(), 'ccdeck-notes-'));
 process.env.POLYMUX_TMUX_SOCKET = `ccdeck-test-${process.pid}`;
 const { addNote, readPending, markRead, consumeNotesSeed } = await import('../src/notes.js');
 

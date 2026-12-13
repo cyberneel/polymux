@@ -13,7 +13,7 @@ test('secret: generated once, kept private, reused on restart', async () => {
   const { config } = await import('../src/config.js');
   assert.match(config.secret, /^[0-9a-f]{64}$/);
   assert.equal(readFileSync(process.env.POLYMUX_SECRET_FILE, 'utf8').trim(), config.secret);
-  assert.equal(statSync(process.env.POLYMUX_SECRET_FILE).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') assert.equal(statSync(process.env.POLYMUX_SECRET_FILE).mode & 0o777, 0o600); // Windows: the user folder's own permissions
   const again = await import('../src/config.js?restart');
   assert.equal(again.config.secret, config.secret);
 });

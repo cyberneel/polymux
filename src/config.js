@@ -1,8 +1,9 @@
-import { resolve, join, dirname } from 'node:path';
+import { join, dirname, delimiter } from 'node:path';
 import { homedir } from 'node:os';
 import { randomBytes, createHmac } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import dotenv from 'dotenv';
+import { absPath } from './platform.js';
 
 dotenv.config();
 
@@ -13,11 +14,11 @@ for (const [k, v] of Object.entries(process.env)) {
 }
 
 function parseRoots(raw) {
-  const list = (raw || process.env.HOME || homedir())
-    .split(':')
+  const list = (raw || homedir())
+    .split(delimiter)
     .map((p) => p.trim())
     .filter(Boolean)
-    .map((p) => resolve(p));
+    .map((p) => absPath(p));
   return list;
 }
 
@@ -29,12 +30,12 @@ export const config = {
   // Directories under which new sessions may be launched / browsed.
   roots: parseRoots(process.env.POLYMUX_ROOTS),
   // Directories whose Claude transcripts are hidden from the History tab — e.g.
-  // dirs where another app runs `claude -p` headlessly. Colon-separated.
+  // dirs where another app runs `claude -p` headlessly. Separated like PATH (: or, on Windows, ;).
   excludeDirs: (process.env.POLYMUX_EXCLUDE_DIRS || '')
-    .split(':')
+    .split(delimiter)
     .map((p) => p.trim())
     .filter(Boolean)
-    .map((p) => resolve(p)),
+    .map((p) => absPath(p)),
   // Hosted-tenant account hub. Hosted provisioning injects a tokenized
   // https://<control-plane>/account?t=… URL only into hosted-tenant VMs;
   // when set, the UI shows an "Account ↗" link to it. Self-host = unset = hidden.

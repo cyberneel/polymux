@@ -17,7 +17,7 @@ import { config } from './config.js';
 import { swr } from './swr.js';
 import { DEFAULT_BASE_URL, appToken, ensureSignedIn, readCredential, resolveProvider, setChoice } from './publik.js';
 
-export const keyPath = () => join(process.env.HOME || homedir(), '.publik', 'key');
+export const keyPath = () => join(homedir(), '.publik', 'key');
 // { apiKey, baseURL } or null. Key order: PUBLIK_API_KEY, then this install's key once "Connect
 // your plan" was picked, then ~/.publik/key (Friday's Connect Publik, or by hand).
 const readKey = async () => {
@@ -29,7 +29,7 @@ const readKey = async () => {
   if (!k) return null;
   // Friday syncs its Publik credential along with the key: a hosted tenant's key is billed through
   // the systems sponsor proxy, so it has to go to that base_url.
-  const f = await readFile(join(process.env.HOME || homedir(), '.config/publik/apps/fridayos.json'), 'utf8').then(JSON.parse, () => null);
+  const f = await readFile(join(homedir(), '.config/publik/apps/fridayos.json'), 'utf8').then(JSON.parse, () => null);
   return { apiKey: k, baseURL: (f?.key === k && f.base_url) || DEFAULT_BASE_URL };
 };
 export const connected = async () => !!(await readKey());

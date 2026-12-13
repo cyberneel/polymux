@@ -2,8 +2,7 @@
 // (claude | codex | …) and the matching provider owns everything CLI-specific
 // (launch/resume/fork args, auto-wire, and — later — live status + history). Add a
 // new CLI by dropping in one provider file and registering it here.
-import { access, constants } from 'node:fs/promises';
-import { join } from 'node:path';
+import { which } from '../platform.js';
 import { claude } from './claude.js';
 import { codex } from './codex.js';
 import { agy } from './agy.js';
@@ -32,12 +31,7 @@ export async function providerAvailable(kind) {
   const p = getProvider(kind);
   if (p.available && !(await p.available())) return false; // e.g. Publik without a key
   const cmd = (p.command() || '').split(/\s+/)[0]; // strip any args
-  if (!cmd) return false;
-  if (cmd.includes('/')) { try { await access(cmd, constants.X_OK); return true; } catch { return false; } }
-  for (const dir of (process.env.PATH || '').split(':').filter(Boolean)) {
-    try { await access(join(dir, cmd), constants.X_OK); return true; } catch { /* keep looking */ }
-  }
-  return false;
+  return !!which(cmd);
 }
 
 // Providers whose binary is present here — what the New Session picker should show.

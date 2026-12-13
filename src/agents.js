@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { dirname, join } from 'node:path';
-import { readFileSync, openSync, readSync, fstatSync, closeSync, readdirSync, readlinkSync, statSync } from 'node:fs';
+import { delimiter, dirname, join } from 'node:path';
+import { existsSync, readFileSync, openSync, readSync, fstatSync, closeSync, readdirSync, readlinkSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
+import { cliArgs, projectDir, slash } from './platform.js';
 import { swr } from './swr.js';
 import { getProvider, runsClaude } from './providers/index.js';
 
@@ -16,15 +17,23 @@ function childPids(pid) {
     return [];
   }
 }
+const sessionsDir = () => join(homedir(), '.claude', 'sessions');
 // A PARKED interactive session (its conversation handed to a background job) is left
 // out of `claude agents`; its registry file names the job it parked into (parkedJobId)
 // and keeps sessionId = the full-context main conversation the pane came from.
 function registry(pid) {
   try {
-    return JSON.parse(readFileSync(join(homedir(), '.claude', 'sessions', `${pid}.json`), 'utf8'));
+    return JSON.parse(readFileSync(join(sessionsDir(), `${pid}.json`), 'utf8'));
   } catch {
     return null;
   }
+}
+// The same registry says which tmux pane each running Claude is in ("<session>:@<win>.%<pane>"), for
+// when there is no process tree to read: Windows and macOS have no /proc.
+const PROC = existsSync('/proc/self');
+const alive = (pid) => { try { return process.kill(pid, 0); } catch { return false; } };
+function registeredPanes() {
+  try { return readdirSync(sessionsDir()).map((f) => registry(f.slice(0, -5))).filter((r) => r?.tmux && alive(r.pid)); } catch { return []; }
 }
 // Pane title minus Claude's leading status glyph ("✳ Friday (ctx)" → "Friday (ctx)").
 export function shownName(title) {
@@ -69,7 +78,7 @@ export function outOfUsage(lines) {
   }
   return null;
 }
-const claudeFile = (a) => join(homedir(), '.claude', 'projects', a.cwd.replace(/[^a-zA-Z0-9]/g, '-'), `${a.sessionId}.jsonl`);
+const claudeFile = (a) => join(homedir(), '.claude', 'projects', projectDir(a.cwd), `${a.sessionId}.jsonl`);
 // ponytail: reads the last 32KB per busy session per poll; cache on mtime if that ever shows up.
 function busyInBackground(a) {
   if (a?.status !== 'busy' || !a.cwd || !a.sessionId) return false;
@@ -130,7 +139,7 @@ export function deckStatus(s) {
 }
 
 // claude lives alongside node (nvm bin); ensure it's found under a minimal PATH.
-const PATH = `${dirname(process.execPath)}:${process.env.PATH || ''}`;
+const PATH = `${dirname(process.execPath)}${delimiter}${process.env.PATH || ''}`;
 
 // Live interactive Claude sessions with their status, via `claude agents --json`.
 // Each: { pid, cwd, kind, startedAt, sessionId, status, waitingFor? }.
@@ -139,11 +148,12 @@ const PATH = `${dirname(process.execPath)}:${process.env.PATH || ''}`;
 export const getAgents = swr(async () => {
   const seenAt = Date.now();
   try {
-    const { stdout } = await exec('claude', ['agents', '--json'], {
-      timeout: 12_000, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, PATH },
+    const [bin, args, opts] = cliArgs('claude', ['agents', '--json']);
+    const { stdout } = await exec(bin, args, {
+      ...opts, timeout: 12_000, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, PATH },
     });
     const parsed = JSON.parse(stdout);
-    if (Array.isArray(parsed)) return parsed.map((a) => ({ ...a, seenAt })); // background jobs kept: a parked pane maps to its job
+    if (Array.isArray(parsed)) return parsed.map((a) => ({ ...a, cwd: slash(a.cwd), seenAt })); // background jobs kept: a parked pane maps to its job
   } catch { /* claude unavailable / older version — degrade gracefully */ }
   return [];
 }, 2500, 10_000);
@@ -156,7 +166,7 @@ export async function attachAgents(sessions) {
 
 // Attach each Polymux session's live Claude status by matching it to an agent.
 // Two passes so a directory-shared guess never overrides a confident match:
-//   1. by claude PID (the pane's child), the resumed id, or the job a parked pane
+//   1. by claude PID (the pane's child, or the one registered to this session), the resumed id, or the job a parked pane
 //      handed off to — unambiguous.
 //   2. cwd fallback, but ONLY when exactly one unused agent is in that directory.
 // Guessing among several sessions that share a cwd mislabels them — e.g. a big/idle
@@ -175,9 +185,11 @@ export function matchAgents(sessions, all) {
     s.outOfUsage = a?.status === 'idle' && a.cwd && a.sessionId ? outOfUsage(tail(claudeFile(a))?.lines || []) : null;
   };
   const pending = [];
+  let panes;
   for (const s of sessions) {
     if (!runsClaude(s.kind)) { assignCli(s); continue; } // never borrows a Claude agent by cwd
-    const kids = s.panePid ? childPids(s.panePid) : [];
+    const kids = PROC ? (s.panePid ? childPids(s.panePid) : [])
+      : (panes ??= registeredPanes()).filter((r) => r.tmux.startsWith(`${s.name}:`)).map((r) => r.pid);
     let a = take((x) => kids.includes(x.pid)) || (s.resumedFrom && take((x) => x.sessionId === s.resumedFrom));
     const reg = !a && kids.map(registry).find((r) => r?.parkedJobId);
     // parkedJobId is set once at park time; the pane can later attach to another job,

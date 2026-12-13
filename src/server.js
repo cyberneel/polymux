@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import { dirname, join, resolve, sep, basename, relative } from 'node:path';
+import { dirname, join, basename, relative } from 'node:path';
 import { statSync, createWriteStream, createReadStream } from 'node:fs';
 import { mkdir, stat, readdir, rm, access, writeFile, utimes, readFile, rename } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -74,6 +74,7 @@ async function enrichedSessions() {
 }
 import { getBurn } from './burn.js';
 import { startUpdateChecks, updateBehind, ROOT } from './update.js';
+import { WIN, absPath, slash } from './platform.js';
 import { listRemoteSessions } from './remote.js';
 import { availableProviders, providerAvailable } from './providers/index.js';
 import { registerAgyMcp, registerAgyHooks } from './providers/agy.js';
@@ -234,7 +235,7 @@ const CRED_FILES = {
   agy: ['.gemini/antigravity-cli/antigravity-oauth-token', '.gemini/oauth_creds.json'],
   publik: ['.publik/key', '.config/publik/apps/fridayos.json'], // Friday's Connect Publik + its base_url
 };
-const credDest = (rel) => Object.values(CRED_FILES).flat().includes(rel) ? join(process.env.HOME || homedir(), rel) : null;
+const credDest = (rel) => Object.values(CRED_FILES).flat().includes(rel) ? join(homedir(), rel) : null;
 const mtimeOf = async (p) => Math.floor((await stat(p).catch(() => null))?.mtimeMs || 0);
 // Logins Friday offered on its last sync = the account's. ponytail: in memory, so after a
 // restart the picker says "on this deck" until Friday's next tick (≤1 min).
@@ -605,7 +606,8 @@ app.post('/api/handoff', async (req, reply) => {
 // part's filename carries its relative path (for folder uploads). Writes are
 // confined to the session's cwd (which must be under an allowed root).
 function safeRelPath(name) {
-  const parts = String(name || '').split('/').filter((p) => p && p !== '.' && p !== '..');
+  const parts = slash(String(name || '')).split('/').filter((p) => p && p !== '.' && p !== '..'
+    && !(WIN && /^[. ]+$|:/.test(p))); // Windows drops trailing dots and spaces, and ":" names a drive or a stream
   return parts.join('/');
 }
 const pathExists = (p) => access(p).then(() => true).catch(() => false);
@@ -632,7 +634,7 @@ app.post('/api/upload/check', async (req, reply) => {
   const exists = [];
   for (const n of names) {
     const rel = safeRelPath(n);
-    if (rel && (await pathExists(resolve(baseDir, rel)))) exists.push(rel);
+    if (rel && (await pathExists(absPath(baseDir, rel)))) exists.push(rel);
   }
   return { exists };
 });
@@ -649,7 +651,7 @@ app.post('/api/upload', async (req, reply) => {
     const top = join(baseDir, '.polymux');
     await mkdir(top, { recursive: true });
     await writeFile(join(top, '.gitignore'), '*\n', { flag: 'wx' }).catch(() => {});
-    baseDir = join(top, 'uploads');
+    baseDir = absPath(top, 'uploads');
   }
   // On a name conflict: 'skip' (default), 'overwrite', or 'rename' (keep both).
   const mode = req.query.attach === '1' ? 'rename' : req.query.mode || (req.query.overwrite === '1' ? 'overwrite' : 'skip');
@@ -662,9 +664,9 @@ app.post('/api/upload', async (req, reply) => {
       const raw = part.fieldname && part.fieldname.startsWith('f:') ? part.fieldname.slice(2) : part.filename;
       const rel = safeRelPath(raw);
       if (!rel) { part.file.resume(); continue; }
-      let dest = resolve(baseDir, rel);
+      let dest = absPath(baseDir, rel);
       // Defense in depth: the resolved path must stay inside the target dir.
-      if (dest !== baseDir && !dest.startsWith(baseDir + sep)) { part.file.resume(); continue; }
+      if (dest !== baseDir && !dest.startsWith(baseDir + '/')) { part.file.resume(); continue; }
       if (await pathExists(dest)) {
         if (mode === 'skip') { part.file.resume(); skipped.push(rel); continue; }
         if (mode === 'rename') dest = await uniquePath(dest);
@@ -672,7 +674,7 @@ app.post('/api/upload', async (req, reply) => {
       }
       await mkdir(dirname(dest), { recursive: true });
       await pipeline(part.file, createWriteStream(dest));
-      names.push(relative(baseDir, dest)); // actual written path (may be renamed)
+      names.push(slash(relative(baseDir, dest))); // actual written path (may be renamed)
     }
   } catch (err) {
     return reply.code(500).send({ error: err.message });
@@ -706,8 +708,8 @@ app.get('/api/files', async (req, reply) => {
 
 app.get('/api/files/download', async (req, reply) => {
   try {
-    const p = resolve(req.query.path || '');
-    const ok = config.roots.some((r) => p === r || p.startsWith(r + sep));
+    const p = absPath(req.query.path || '');
+    const ok = config.roots.some((r) => p === r || p.startsWith(r + '/'));
     if (!ok) return reply.code(400).send({ error: 'Path must be under an allowed root' });
     const s = await stat(p);
     if (!s.isFile()) return reply.code(400).send({ error: 'Not a file' });
@@ -723,9 +725,9 @@ app.post('/api/files/delete', async (req, reply) => {
   const paths = Array.isArray(req.body?.paths) ? req.body.paths : [];
   const result = { deleted: 0, errors: [] };
   for (const raw of paths) {
-    const p = resolve(String(raw || ''));
+    const p = absPath(String(raw || ''));
     // Refuse to delete an allowed root itself; only things strictly under one.
-    const inside = config.roots.some((r) => p.startsWith(r + sep)) && !config.roots.includes(p);
+    const inside = config.roots.some((r) => p.startsWith(r + '/')) && !config.roots.includes(p);
     if (!inside) { result.errors.push(`${raw}: outside allowed roots`); continue; }
     try { await rm(p, { recursive: true, force: false }); result.deleted += 1; }
     catch (e) { result.errors.push(`${basename(p)}: ${e.code || e.message}`); }
@@ -886,7 +888,7 @@ app.post('/api/fs', async (req, reply) => {
 });
 
 app.get('/api/config', async () => {
-  return { look: await readLook(), ownLook: await readFile(OWN_LOOK, 'utf8').then(JSON.parse, () => null), roots: config.roots, launchCommand: config.launchCommand, home: process.env.HOME || '', providers: await Promise.all((await availableProviders()).map(async (p) => ({ ...p, signin: await signin(p.kind) }))), account_url: config.accountUrl };
+  return { look: await readLook(), ownLook: await readFile(OWN_LOOK, 'utf8').then(JSON.parse, () => null), roots: config.roots, launchCommand: config.launchCommand, home: slash(homedir()), providers: await Promise.all((await availableProviders()).map(async (p) => ({ ...p, signin: await signin(p.kind) }))), account_url: config.accountUrl };
 });
 
 // Build version = the client bundle's mtime. The UI polls this and offers a

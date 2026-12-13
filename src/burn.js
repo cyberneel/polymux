@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { homedir } from 'node:os';
+import { cliArgs } from './platform.js';
 import { swr } from './swr.js';
 
 const exec = promisify(execFile);
@@ -50,7 +51,7 @@ async function readScopedWeekly() {
 // ccburn is installed alongside node (e.g. nvm's global bin). Ensure that dir is
 // on PATH so we find it even when launched from a systemd unit with a minimal PATH.
 const NODE_BIN_DIR = dirname(process.execPath);
-const PATH = `${NODE_BIN_DIR}:${process.env.PATH || ''}`;
+const PATH = `${NODE_BIN_DIR}${delimiter}${process.env.PATH || ''}`;
 
 // Shell out to `ccburn --json --once` for live plan-limit utilization.
 // Returns { available, ...ccburnJson } or { available:false, error }.
@@ -58,7 +59,9 @@ const PATH = `${NODE_BIN_DIR}:${process.env.PATH || ''}`;
 export const getBurn = swr(async () => {
   let data;
   try {
-    const { stdout } = await exec('ccburn', ['--json', '--once'], {
+    const [bin, args, opts] = cliArgs('ccburn', ['--json', '--once']);
+    const { stdout } = await exec(bin, args, {
+      ...opts,
       timeout: 20_000,
       maxBuffer: 2 * 1024 * 1024,
       env: { ...process.env, PATH },

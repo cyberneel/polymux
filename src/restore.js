@@ -10,6 +10,7 @@ import { attachAgents, tail, turnEnded } from './agents.js';
 import { markProactive } from './origin.js';
 import { config } from './config.js';
 import { runsClaude } from './providers/index.js';
+import { projectDir } from './platform.js';
 
 const DIR = join(homedir(), '.claude', 'cc-deck');
 const FILE = process.env.POLYMUX_RESTORE_FILE || join(DIR, 'restore.json');
@@ -21,7 +22,7 @@ const CUT_OFF = 'A host restart cut off your last turn mid-task. Pick up where y
 // ponytail: Claude only; codex/agy keep their transcripts elsewhere and come back idle.
 export function cutOff(e) {
   if (!e.resume || !runsClaude(e.kind)) return false;
-  const t = tail(join(homedir(), '.claude', 'projects', e.dir.replace(/[^a-zA-Z0-9]/g, '-'), `${e.resume}.jsonl`));
+  const t = tail(join(homedir(), '.claude', 'projects', projectDir(e.dir), `${e.resume}.jsonl`));
   return !!t && turnEnded(t.lines) === false;
 }
 

@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
-process.env.HOME = mkdtempSync(join(tmpdir(), 'polymux-restore-'));
+process.env.HOME = process.env.USERPROFILE = mkdtempSync(join(tmpdir(), 'polymux-restore-'));
 const { cutOff } = await import('../src/restore.js');
 
 test('restore: only a session whose transcript stops mid-turn is told to carry on', () => {

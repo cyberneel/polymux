@@ -1,9 +1,11 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { stat, readdir, mkdir, readFile } from 'node:fs/promises';
-import { resolve, join } from 'node:path';
+import { stat, readdir, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { homedir } from 'node:os';
 import crypto from 'node:crypto';
 import { config } from './config.js';
+import { WIN, absPath, arg, launchLine } from './platform.js';
 import { getProvider, providerAvailable, DEFAULT_KIND, runsClaude } from './providers/index.js';
 import { ensureSlot } from './slots.js'; // slots.js imports this file back; both only call each other at run time
 
@@ -42,6 +44,8 @@ export async function initServer() {
   // Copying in copy-mode emits an OSC52 sequence; the browser terminal turns that
   // into a system-clipboard write, so tmux selections sync to the device clipboard.
   await tmux(['set-option', '-g', 'set-clipboard', 'on']).catch(() => {});
+  // psmux (the tmux Windows uses) drops the pane titles Claude sets unless this is on.
+  if (WIN) await tmux(['set-option', '-g', 'allow-set-title', 'on']).catch(() => {});
   // Pass the browser tab's focus/blur through, so Neovim's autoread and gitsigns refresh on return.
   await tmux(['set-option', '-g', 'focus-events', 'on']).catch(() => {});
   // tmux's own right-click menus (Kill, Respawn, Split, Swap, switch session) change sessions behind
@@ -92,7 +96,7 @@ function assertManaged(name) {
 
 // Resolve a requested directory and ensure it lives under an allowed root.
 export async function resolveAllowedDir(dir) {
-  const abs = resolve(dir);
+  const abs = absPath(dir);
   const ok = config.roots.some((root) => abs === root || abs.startsWith(root + '/'));
   if (!ok) {
     const e = new Error(`Directory must be under: ${config.roots.join(', ')}`);
@@ -130,14 +134,15 @@ const FIELDS = [
 ].join(SEP);
 
 // The pane is back at its login shell: no CLI (or anything else) runs in it.
-const isShell = (cmd) => /^-?(ba|z|da|fi)?sh$/.test(cmd);
+export const isShell = (cmd) => /^(-?(ba|z|da|fi)?sh|pwsh|powershell|cmd)$/.test(cmd);
 
 export async function listSessions() {
   const out = await tmux(['list-sessions', '-F', FIELDS]);
   const sessions = [];
   for (const line of out.split('\n')) {
     if (!line.trim()) continue;
-    const [name, attached, activity, created, title, dir, paneCmd, resume, panePid, kind, origin, paneTitle, outAct, swap, last, exitMark] = line.split(SEP);
+    const [name, attached, activity, created, title, dir, cmd, resume, panePid, kind, origin, paneTitle, outAct, swap, last, exitMark] = line.trimEnd().split(SEP);
+    const paneCmd = cmd?.replace(/\.exe$/i, '');
     if (!isManagedName(name)) continue;
     sessions.push({
       name,
@@ -530,20 +535,29 @@ export async function createSession({ dir, title, resume, fork, seed, browser, k
   return name;
 }
 
+const LAUNCH_DIR = join(homedir(), '.claude', 'cc-deck', 'launch');
+const launchFile = (name) => absPath(LAUNCH_DIR, `${name}.ps1`);
+
 // Launch the CLI inside the pane's login shell so the session survives if it exits.
 // Prefix COLORTERM=truecolor so it emits 24-bit color (diffs, highlights).
 async function sendLaunch(name, provider, launch, browser) {
   launch += await provider.wireFlags({ browser }); // Polymux MCP + shared browser
+  const env = {};
   // Export the read-only MCP bearer so Codex's `-c bearer_token_env_var=POLYMUX_RO`
   // can read it (Codex's HTTP MCP only takes an env-var bearer). Harmless for the
-  // other CLIs, which don't reference it. Single-quote-escaped for the shell.
-  const roEnv = config.sessionMcp && config.mcpTokenReadonly
-    ? `POLYMUX_RO='${config.mcpTokenReadonly.replace(/'/g, "'\\''")}' ` : '';
+  // other CLIs, which don't reference it.
+  if (config.sessionMcp && config.mcpTokenReadonly) env.POLYMUX_RO = config.mcpTokenReadonly;
   // Its own name, sent as a header by the session's MCP config (providers/claude.js).
   // launchEnv: provider env (Publik points the CLI at the deck's /publik route).
   // Once the CLI quits, the pane's own tmux client marks the session (@ccdeck_exit): the boot
   // retries a launch that failed, and the UI offers Relaunch. `;` works in bash, zsh and fish.
-  const line = `${roEnv}${provider.launchEnv?.(name) || ''}POLYMUX_SESSION='${name}' COLORTERM=truecolor ${launch}; tmux set-option @ccdeck_exit 1`;
+  Object.assign(env, provider.launchEnv?.(name), { POLYMUX_SESSION: name, COLORTERM: 'truecolor' });
+  let line = launchLine(env, launch);
+  if (WIN) { // PowerShell has no one-line form of this, so the pane reads it from a file
+    await mkdir(LAUNCH_DIR, { recursive: true });
+    await writeFile(launchFile(name), `\ufeff${line}`); // the BOM: Windows PowerShell reads a bare file as ANSI
+    line = `iex (gc -Raw ${arg(launchFile(name))})`; // not run as a script: those are blocked by default
+  }
   await tmux(['set-option', '-t', name, '-u', '@ccdeck_exit']).catch(() => {});
   await tmux(['send-keys', '-t', name, line, 'Enter']);
   return line;
@@ -600,7 +614,7 @@ export async function resizeWindow(name, cols, rows) {
 // `nvim --embed`), so walk the pane's process tree for the first one that has it.
 // ponytail: assumes XDG_RUNTIME_DIR (systemd sets it); match /proc/net/unix inodes if a box lacks it.
 export async function nvimSocket(name) {
-  if (!isManagedName(name)) return null;
+  if (!isManagedName(name) || WIN) return null; // ponytail: no Neovim view on Windows, only its terminal
   const dir = process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid()}`;
   const todo = [(await tmux(['display-message', '-p', '-t', name, '#{pane_pid}'])).trim()];
   while (todo.length) {
@@ -616,6 +630,7 @@ export async function nvimSocket(name) {
 export async function killSession(name) {
   assertManaged(name);
   await tmux(['kill-session', '-t', name]);
+  if (WIN) await rm(launchFile(name), { force: true }).catch(() => {});
 }
 
 export async function renameSession(name, title) {
@@ -648,7 +663,7 @@ export async function sessionDir(name) {
 export async function sessionExists(name) {
   if (!isManagedName(name)) return false;
   // Not has-session: tmux() turns its "can't find session" into '', so that said yes to every name.
-  return (await tmux(['list-sessions', '-F', '#{session_name}'])).split('\n').includes(name);
+  return (await tmux(['list-sessions', '-F', '#{session_name}'])).split(/\r?\n/).includes(name);
 }
 
 // Last N lines of the active pane, for a card preview.
@@ -677,7 +692,7 @@ export async function createDir(parent, name) {
     e.statusCode = 400;
     throw e;
   }
-  const abs = join(absParent, clean);
+  const abs = absPath(absParent, clean);
   // Defensive: the result must still resolve under an allowed root.
   const ok = config.roots.some((root) => abs === root || abs.startsWith(root + '/'));
   if (!ok) {
@@ -703,7 +718,7 @@ export async function listDirs(dir) {
   const entries = await readdir(abs, { withFileTypes: true });
   const dirs = entries
     .filter((e) => e.isDirectory() && !e.name.startsWith('.'))
-    .map((e) => ({ name: e.name, path: join(abs, e.name) }))
+    .map((e) => ({ name: e.name, path: absPath(abs, e.name) }))
     .sort((a, b) => a.name.localeCompare(b.name));
   return { path: abs, dirs };
 }

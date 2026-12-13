@@ -8,7 +8,7 @@
 // again). The `~` delimiter is outside every id charset, so ids that contain
 // `-`/`.`/`:`/`_` (agy) still parse unambiguously.
 import { mkdir, writeFile, readdir, rename, readFile, stat, unlink } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { homedir } from 'node:os';
 import { listSessions } from './tmux.js';
 
@@ -97,7 +97,7 @@ export async function readPending(sessionId) {
   const files = await listPending(sessionId);
   const out = [];
   for (const f of files) {
-    const base = f.split('/').pop();
+    const base = basename(f);
     const id = base.slice(sessionId.length + 1, -3); // the `<ts>` token — addresses this note for edit/delete
     const ms = parseInt(id, 36);
     let text = '';

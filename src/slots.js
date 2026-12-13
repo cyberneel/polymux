@@ -7,7 +7,7 @@ import { readFile, writeFile, mkdir, open } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { homedir } from 'node:os';
 import { config } from './config.js';
-import { listSessions, killSession, createSession, newSessionName } from './tmux.js';
+import { isShell, listSessions, killSession, createSession, newSessionName } from './tmux.js';
 import { getAgents, matchAgents } from './agents.js';
 import { findTranscriptFile } from './graph.js';
 import { runsClaude, isPlain } from './providers/index.js';
@@ -21,7 +21,7 @@ let draining = false;
 
 // Idle = the CLI exited (the pane is back at its shell) or Claude sits at its prompt.
 // A Codex/agy session at its prompt is never closed: History resumes only Claude conversations.
-const isIdle = (s) => /^-?(ba|z|da|fi)?sh$/.test(s.paneCommand) || (runsClaude(s.kind) && s.claudeStatus === 'idle' && !s.waitingFor);
+const isIdle = (s) => isShell(s.paneCommand) || (runsClaude(s.kind) && s.claudeStatus === 'idle' && !s.waitingFor);
 
 // The session to close for a slot: one Friday started, nobody attached, idle for idleMs
 // (Friday polls a session every 60s to relay its reply, so it gets to read it first).

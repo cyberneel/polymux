@@ -2,6 +2,7 @@ import { access, open, readdir, stat } from 'node:fs/promises';
 import { Worker, parentPort, workerData } from 'node:worker_threads';
 import { join, basename, dirname } from 'node:path';
 import { homedir } from 'node:os';
+import { projectDir, slash } from './platform.js';
 
 const PROJECTS_DIR = join(homedir(), '.claude', 'projects');
 const SESSION_ID_RE = /^[0-9a-fA-F-]{36}$/;
@@ -14,7 +15,7 @@ export function isSessionId(id) {
 // session UUID, so the match is unique). Optionally biased by a known cwd.
 export async function findTranscriptFile(sessionId, cwd) {
   if (cwd) {
-    const guess = join(PROJECTS_DIR, cwd.replace(/\//g, '-'), `${sessionId}.jsonl`);
+    const guess = join(PROJECTS_DIR, projectDir(cwd), `${sessionId}.jsonl`);
     try { await access(guess); return guess; } catch { /* fall through */ }
   }
   let dirs;
@@ -258,8 +259,8 @@ async function graphHere(sessionId, cwd) {
     title: deriveTitle(entries),
     // Latest cwd that still encodes to this project dir (a moved repo keeps the dir name,
     // so the first cwd can point at a path that no longer exists), else the first.
-    cwd: entries.findLast((e) => e.cwd && e.cwd.replace(/\//g, '-') === basename(dirname(file)))?.cwd
-      || entries.find((e) => e.cwd)?.cwd || '',
+    cwd: slash(entries.findLast((e) => e.cwd && projectDir(e.cwd) === projectDir(basename(dirname(file))))?.cwd
+      || entries.find((e) => e.cwd)?.cwd || ''),
     gitBranch: entries.find((e) => e.gitBranch)?.gitBranch || '',
     nodes: out,
     maxCol: lane,

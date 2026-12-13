@@ -7,6 +7,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { config } from '../config.js';
+import { WIN, arg } from '../platform.js';
 import { enabled as turnTelemetry, hookCurl } from '../turn-telemetry.js';
 
 const RESUME_ID_RE = /^[0-9a-fA-F-]{36}$/;
@@ -15,7 +16,7 @@ const SESSION_MCP_PATH = join(homedir(), '.claude', 'cc-deck', 'session-mcp.json
 const BROWSER_MCP_PATH = join(homedir(), '.claude', 'cc-deck', 'browser-mcp.json');
 // Friday's Connect Claude: a 1-year token, synced here (server.js CRED_FILES). It never refreshes,
 // so sessions here and Friday share it without logging each other out.
-const TOKEN_PATH = join(process.env.HOME || homedir(), '.claude', '.oauth-token');
+const TOKEN_PATH = join(homedir(), '.claude', '.oauth-token');
 // Pin the shared-browser MCP (was `@latest`): `npx …@latest` re-resolves over the
 // network on every session boot and can blow the 30s MCP connect timeout. A pinned
 // version resolves from disk instantly when pre-installed (the Docker image and the
@@ -40,7 +41,7 @@ export const claude = {
 
   // The shell reads the token at launch, so it never shows in the pane or the shell history.
   launchEnv() {
-    return existsSync(TOKEN_PATH) ? `CLAUDE_CODE_OAUTH_TOKEN="$(cat '${TOKEN_PATH}')" ` : '';
+    return existsSync(TOKEN_PATH) ? { CLAUDE_CODE_OAUTH_TOKEN: { file: TOKEN_PATH } } : {};
   },
 
   // Post-command launch args: resume/fork by id + the configured permission mode.
@@ -68,11 +69,12 @@ export const claude = {
       // One file for every session: Claude Code fills ${POLYMUX_SESSION:-} from the session's own env
       // (set on its launch line), so a note it saves says which session wrote it.
       const cfg = { mcpServers: { 'polymux': { type: 'http', url: `http://127.0.0.1:${config.port}/mcp`, headers: { Authorization: `Bearer ${config.mcpTokenReadonly}`, 'X-Polymux-Session': '${POLYMUX_SESSION:-}' } } } };
-      try { await ensureDir(); await writeAtomic(SESSION_MCP_PATH, JSON.stringify(cfg)); flags += ` --mcp-config ${SESSION_MCP_PATH}`; nudges.push(SESSION_NUDGE); } catch { /* skip Polymux MCP */ }
+      try { await ensureDir(); await writeAtomic(SESSION_MCP_PATH, JSON.stringify(cfg)); flags += ` --mcp-config ${arg(SESSION_MCP_PATH)}`; nudges.push(SESSION_NUDGE); } catch { /* skip Polymux MCP */ }
     }
     if (config.sessionBrowser || browser) {
-      const cfg = { mcpServers: { chrome: { command: 'npx', args: [CHROME_MCP, '--browser-url', config.browserCdp] } } };
-      try { await ensureDir(); await writeAtomic(BROWSER_MCP_PATH, JSON.stringify(cfg)); flags += ` --mcp-config ${BROWSER_MCP_PATH}`; if (config.sessionMcp) nudges.push(BROWSER_NUDGE); } catch { /* skip browser */ }
+      const [command, ...args] = [...(WIN ? ['cmd', '/c'] : []), 'npx', CHROME_MCP, '--browser-url', config.browserCdp]; // npx is a .cmd there
+      const cfg = { mcpServers: { chrome: { command, args } } };
+      try { await ensureDir(); await writeAtomic(BROWSER_MCP_PATH, JSON.stringify(cfg)); flags += ` --mcp-config ${arg(BROWSER_MCP_PATH)}`; if (config.sessionMcp) nudges.push(BROWSER_NUDGE); } catch { /* skip browser */ }
     }
     if (turnTelemetry()) {
       // Turn start/end → /api/turn-hook (per-turn RAM/CPU telemetry). -o /dev/null matters: a
@@ -80,11 +82,10 @@ export const claude = {
       // Per kind: Publik reuses this method (this = publik) and reports its turns as 'publik'.
       const h = [{ hooks: [{ type: 'command', command: hookCurl(this.kind) }] }];
       const file = this.kind === 'claude' ? TURN_HOOKS_PATH : TURN_HOOKS_PATH.replace('turn-hooks', `turn-hooks-${this.kind}`);
-      try { await ensureDir(); await writeAtomic(file, JSON.stringify({ hooks: { UserPromptSubmit: h, Stop: h } })); flags += ` --settings ${file}`; } catch { /* skip telemetry */ }
+      try { await ensureDir(); await writeAtomic(file, JSON.stringify({ hooks: { UserPromptSubmit: h, Stop: h } })); flags += ` --settings ${arg(file)}`; } catch { /* skip telemetry */ }
     }
     if (nudges.length) {
-      const nudge = nudges.join(' ').replace(/'/g, "'\\''"); // shell-safe single quotes
-      flags += ` --append-system-prompt '${nudge}'`;
+      flags += ` --append-system-prompt ${arg(nudges.join(' '))}`;
     }
     return flags;
   },

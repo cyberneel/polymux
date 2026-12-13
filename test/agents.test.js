@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { shownName, matchAgents, deckStatus, outOfUsage } from '../src/agents.js';
@@ -16,12 +16,12 @@ test('shownName strips Claude status glyphs from the pane title', () => {
 test('a parked pane maps to its job and is flagged with its main conversation', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'ccdeck-agents-'));
   const prevHome = process.env.HOME;
-  process.env.HOME = home;
-  const kid = spawn('sleep', ['30']); // stands in for the pane's (parked) claude process
+  process.env.HOME = process.env.USERPROFILE = home;
+  const kid = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30_000)']); // stands in for the pane's (parked) claude process
   t.after(() => { kid.kill(); process.env.HOME = prevHome; });
   await new Promise((r) => kid.once('spawn', r));
   mkdirSync(join(home, '.claude', 'sessions'), { recursive: true });
-  const reg = (o) => writeFileSync(join(home, '.claude', 'sessions', `${kid.pid}.json`), JSON.stringify(o));
+  const reg = (o) => writeFileSync(join(home, '.claude', 'sessions', `${kid.pid}.json`), JSON.stringify({ pid: kid.pid, tmux: 'ccdeck-x:@1.%1', ...o })); // the pane, for systems without /proc
   const jobs = [
     { kind: 'background', id: 'aaaa1111', name: 'Friday (ctx)', sessionId: 'job-a', status: 'idle' },
     { kind: 'background', id: 'bbbb2222', name: 'Friday (ctx) (2)', sessionId: 'job-b', status: 'busy' },
@@ -41,7 +41,7 @@ test('a parked pane maps to its job and is flagged with its main conversation', 
 test('busy with only background work left reads idle once the turn ended', (t) => {
   const home = mkdtempSync(join(tmpdir(), 'ccdeck-agents-'));
   const prevHome = process.env.HOME;
-  process.env.HOME = home;
+  process.env.HOME = process.env.USERPROFILE = home;
   t.after(() => { process.env.HOME = prevHome; });
   const dir = join(home, '.claude', 'projects', '-w-my-app');
   mkdirSync(dir, { recursive: true });
@@ -98,7 +98,7 @@ test('a prompt is answered by its option key, never a blind Enter', async () => 
   assert.deepEqual(pickOption(codex, 'teal').keys, ['Down', 'Tab']);
 });
 
-test('a Codex/agy session gets its id, busy/idle and conversation from the transcript its CLI holds open', async (t) => {
+test('a Codex/agy session gets its id, busy/idle and conversation from the transcript its CLI holds open', { skip: !existsSync('/proc') }, async (t) => {
   const { openSync, appendFileSync, readFileSync } = await import('node:fs');
   const { codex } = await import('../src/providers/codex.js');
   const { agy } = await import('../src/providers/agy.js');
@@ -148,7 +148,7 @@ test('a session whose last turn hit the account limit reads out of usage, until 
 
   // matchAgents reads it off an idle session's transcript.
   const home = mkdtempSync(join(tmpdir(), 'ccdeck-agents-')), prevHome = process.env.HOME;
-  process.env.HOME = home;
+  process.env.HOME = process.env.USERPROFILE = home;
   try {
     mkdirSync(join(home, '.claude', 'projects', '-w'), { recursive: true });
     writeFileSync(join(home, '.claude', 'projects', '-w', 'sid-2.jsonl'), L(user, err('rate_limit', 429, "You've hit your weekly limit")).join('\n') + '\n');

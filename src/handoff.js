@@ -1,13 +1,14 @@
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { join, dirname } from 'node:path';
+import { delimiter, join, dirname } from 'node:path';
 import { homedir } from 'node:os';
+import { cliArgs } from './platform.js';
 import { buildGraph, buildThread, isSessionId } from './graph.js';
 import { createSession, sendText, isManagedName, sessionExists, openMenu } from './tmux.js';
 
 const HANDOFF_DIR = join(homedir(), '.claude', 'cc-deck', 'handoffs');
 // claude lives alongside node (nvm bin); make sure a minimal systemd PATH finds it.
-const PATH = `${dirname(process.execPath)}:${process.env.PATH || ''}`;
+const PATH = `${dirname(process.execPath)}${delimiter}${process.env.PATH || ''}`;
 
 function err(status, message) { const e = new Error(message); e.statusCode = status; return e; }
 
@@ -32,7 +33,8 @@ export function summarize(text) {
     let child;
     // --no-session-persistence: a summary run must not leave a transcript behind — each one
     // was showing up as a "You are writing a CONTEXT HANDOFF…" session in History/search.
-    try { child = spawn('claude', ['-p', '--model', 'sonnet', '--no-session-persistence'], { env: { ...process.env, PATH } }); }
+    const [bin, args, opts] = cliArgs('claude', ['-p', '--model', 'sonnet', '--no-session-persistence']);
+    try { child = spawn(bin, args, { ...opts, env: { ...process.env, PATH } }); }
     catch (e) { return reject(err(500, 'could not launch claude: ' + e.message)); }
     const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* */ } reject(err(504, 'summary timed out')); }, 120_000);
     child.stdout.on('data', (d) => { out += d; });

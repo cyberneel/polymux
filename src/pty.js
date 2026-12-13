@@ -1,7 +1,9 @@
 import { connect } from 'node:net';
+import { homedir } from 'node:os';
 import pkg from 'node-pty';
 import { isRequestAuthed } from './auth.js';
 import { isManagedName, setMouse, resizeWindow, sessionExists, nvimSocket, TMUX_ARGS } from './tmux.js';
+import { WIN } from './platform.js';
 import { resolveRemote, isRemoteSessionName, SSH_OPTS } from './remote.js';
 
 const { spawn } = pkg;
@@ -79,11 +81,11 @@ export function attachHandler(socket, req) {
 
   let pty;
   try {
-    pty = spawn(spawnCmd, spawnArgs, {
+    pty = spawn(WIN ? `${spawnCmd}.exe` : spawnCmd, spawnArgs, { // Windows' pty looks up the exact file name
       name: 'xterm-256color',
       cols,
       rows,
-      cwd: process.env.HOME,
+      cwd: homedir(),
       env: { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' },
     });
   } catch (err) {

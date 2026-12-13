@@ -7,7 +7,7 @@ import { join } from 'node:path';
 
 // A private tmux server, a scratch HOME and a fake CLI: nothing touches the real Polymux.
 const dir = mkdtempSync(join(tmpdir(), 'ccdeck-close-'));
-process.env.HOME = dir;
+process.env.HOME = process.env.USERPROFILE = dir;
 process.env.POLYMUX_ROOTS = dir;
 process.env.POLYMUX_TMUX_SOCKET = `ccdeck-close-${process.pid}`;
 process.env.POLYMUX_TURN_TELEMETRY = 'off';

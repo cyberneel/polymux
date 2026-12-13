@@ -10,6 +10,7 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { config } from '../config.js';
+import { arg, cliArgs, slash } from '../platform.js';
 import { enabled as turnTelemetry, hookCurl } from '../turn-telemetry.js';
 
 const pexec = promisify(execFile);
@@ -37,7 +38,7 @@ export const agy = {
     if (/^(accept-edits|plan)$/.test(config.agyMode)) args += ` --mode ${config.agyMode}`;
     // agy's default preset (request-review) asks before every tool and MCP call; when Claude
     // sessions here run without prompts, agy does too (this session only, never saved).
-    if (/^(auto|bypassPermissions)$/.test(config.permissionMode)) args += ` --settings '{"toolPermission":"always-proceed"}'`;
+    if (/^(auto|bypassPermissions)$/.test(config.permissionMode)) args += ` --settings ${arg('{"toolPermission":"always-proceed"}')}`;
     return args;
   },
 
@@ -48,7 +49,7 @@ export const agy = {
   // open (seen on agy 2026-11-22; the conversations/<id>.db and brain/<id>/ files only now and
   // then); the readable log of it is brain/<id>/.system_generated/logs/transcript.jsonl.
   transcriptOf(path) {
-    const m = /^(.*\/antigravity-cli)\/(?:conversations\/([^/]+)\.db|brain\/([^/]+)\/|presence\/([^/]+)\.lock$)/.exec(path);
+    const m = /^(.*\/antigravity-cli)\/(?:conversations\/([^/]+)\.db|brain\/([^/]+)\/|presence\/([^/]+)\.lock$)/.exec(slash(path));
     const id = m && (m[2] || m[3] || m[4]);
     return id && ID_RE.test(id) ? { id, file: join(m[1], 'brain', id, '.system_generated', 'logs', 'transcript.jsonl') } : null;
   },
@@ -83,12 +84,12 @@ const usageErr = (d) => d?.type !== 'ERROR_MESSAGE' ? null
 export async function registerAgyMcp() {
   if (!config.sessionMcp || !config.mcpTokenReadonly) return;
   const url = `http://127.0.0.1:${config.port}/mcp`;
-  const bin = config.agyCommand.split(/\s+/); // e.g. "agy" or a full path
+  const run = async (...args) => pexec(...cliArgs(config.agyCommand, args));
   // Drop the entry registered under the old cc-deck name, or agy would load the tools twice.
-  await pexec(bin[0], [...bin.slice(1), 'mcp', 'remove', 'cc-deck']).catch(() => {});
+  await run('mcp', 'remove', 'cc-deck').catch(() => {});
   try {
-    await pexec(bin[0], [...bin.slice(1), 'mcp', 'add', '--type', 'http',
-      '--header', `Authorization: Bearer ${config.mcpTokenReadonly}`, 'polymux', url]);
+    await run('mcp', 'add', '--type', 'http',
+      '--header', `Authorization: Bearer ${config.mcpTokenReadonly}`, 'polymux', url);
   } catch { /* agy not installed / add failed — agy sessions just launch without the MCP */ }
 }
 

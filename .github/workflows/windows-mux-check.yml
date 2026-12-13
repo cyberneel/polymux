@@ -1,5 +1,5 @@
 # Can Polymux run on Windows? Natively on psmux (a Windows tmux), and inside WSL with real tmux.
-# Nothing is built or shipped.
+# Nothing is shipped.
 name: windows-mux-check
 on:
   push:
@@ -33,6 +33,10 @@ jobs:
           if ($LASTEXITCODE) { throw 'psmux build failed' }
           "$PWD\target\release" | Out-File $env:GITHUB_PATH -Append
       - run: node scripts/mux-check.mjs
+      - run: npm run build
+        if: ${{ !cancelled() }}
+      - run: node --test --test-concurrency=2
+        if: ${{ !cancelled() }}
   wsl:
     runs-on: windows-2025 # the image with WSL 2
     timeout-minutes: 25

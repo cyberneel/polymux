@@ -7,6 +7,7 @@
 // an env-var bearer for HTTP MCP), which createSession exports on the launch line.
 import { spawn } from 'node:child_process';
 import { config } from '../config.js';
+import { arg, cliArgs, slash } from '../platform.js';
 import { enabled as turnTelemetry, hookCurl } from '../turn-telemetry.js';
 
 const UUID_RE = /^[0-9a-fA-F-]{36}$/;
@@ -35,7 +36,7 @@ export const codex = {
   // Live status + conversation (agents.js): the rollout the running codex holds open,
   // ~/.codex/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl; the uuid is what `codex resume` takes.
   transcriptOf(path) {
-    const m = /\/sessions\/.+\/rollout-.+-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/.exec(path);
+    const m = /\/sessions\/.+\/rollout-.+-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/.exec(slash(path));
     return m && { id: m[1], file: path };
   },
   // true once the last turn completed or was interrupted, false mid-turn, null if none in view.
@@ -73,10 +74,10 @@ export const codex = {
     let flags = '';
     if (config.sessionMcp && config.mcpTokenReadonly) {
       const url = `http://127.0.0.1:${config.port}/mcp`;
-      flags += ` -c 'mcp_servers.polymux.url="${url}"' -c 'mcp_servers.polymux.bearer_token_env_var="POLYMUX_RO"'`;
+      flags += ` -c ${arg(`mcp_servers.polymux.url="${url}"`)} -c ${arg('mcp_servers.polymux.bearer_token_env_var="POLYMUX_RO"')}`;
     }
     // Only once trusted: an untrusted hook stops the TUI on a "Hooks need review" modal.
-    if (turnTelemetry() && await (hooksTrusted ??= trustCodexHooks().catch(() => false))) flags += hookOverrides().map((o) => ` -c '${o}'`).join('');
+    if (turnTelemetry() && await (hooksTrusted ??= trustCodexHooks().catch(() => false))) flags += hookOverrides().map((o) => ` -c ${arg(o)}`).join('');
     return flags;
   },
 };
@@ -92,8 +93,8 @@ const hookOverrides = () => ['UserPromptSubmit', 'Stop'].map((ev) => `hooks.${ev
 // --dangerously-bypass-hook-trust: that would also run any cloned repo's .codex hooks.
 // Resolves true once both are trusted; false (→ no hooks) on any failure.
 async function trustCodexHooks() {
-  const bin = config.codexCommand.split(/\s+/);
-  const p = spawn(bin[0], [...bin.slice(1), ...hookOverrides().flatMap((o) => ['-c', o]), 'app-server'], { stdio: ['pipe', 'pipe', 'ignore'] });
+  const [bin, args, opts] = cliArgs(config.codexCommand, [...hookOverrides().flatMap((o) => ['-c', o]), 'app-server']);
+  const p = spawn(bin, args, { ...opts, stdio: ['pipe', 'pipe', 'ignore'] });
   const pending = new Map();
   let n = 0, buf = '';
   const settle = () => { for (const r of pending.values()) r({}); pending.clear(); };

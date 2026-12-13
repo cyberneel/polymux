@@ -5,15 +5,15 @@ import { join, dirname, basename } from 'node:path';
 import { createInterface } from 'node:readline';
 import { homedir } from 'node:os';
 import { config } from './config.js';
+import { projectDir, slash } from './platform.js';
 
 const PROJECTS_DIR = join(homedir(), '.claude', 'projects');
 
-// Claude encodes a session's cwd into its project-dir name by replacing every
-// `/` with `-`. Precompute the encoded form of each excluded dir so we can skip
+// Claude encodes a session's cwd into its project-dir name (projectDir). Precompute the encoded form of each excluded dir so we can skip
 // whole project directories (the dir itself or any subdirectory) without reading
 // a single transcript — and before the result cap, so excluded churn can't push
 // real sessions out of the list.
-const EXCLUDED_ENCODED = config.excludeDirs.map((d) => d.replace(/\//g, '-'));
+const EXCLUDED_ENCODED = config.excludeDirs.map(projectDir);
 export function isExcludedProjectDir(name) {
   return EXCLUDED_ENCODED.some((enc) => name === enc || name.startsWith(enc + '-'));
 }
@@ -48,11 +48,14 @@ async function readTailTitles(file, size, bytes = 49152) {
   let aiTitle = null;
   let permissionMode = null;
   let cwd = null;
-  const enc = basename(dirname(file)); // project-dir name = the cwd Claude resumes from, encoded
+  const enc = projectDir(basename(dirname(file))); // project-dir name = the cwd Claude resumes from, encoded
   for (const line of text.split('\n')) {
     // Latest cwd that still encodes to this project dir: a repo moved from a/b-c to
     // a/b/c keeps the same dir name, so the head's (old) cwd no longer exists.
-    for (const m of line.matchAll(/"cwd":"([^"]+)"/g)) if (m[1].replace(/\//g, '-') === enc) cwd = m[1];
+    // (Re-read as JSON: a Windows path is escaped in the raw line.)
+    for (const [, raw] of line.matchAll(/"cwd":("[^"]+")/g)) {
+      try { const c = JSON.parse(raw); if (projectDir(c) === enc) cwd = slash(c); } catch { /* not a plain string */ }
+    }
     if (line.includes('"customTitle"')) {
       try { const v = JSON.parse(line).customTitle; if (v) customTitle = v; } catch { /* partial line */ }
     } else if (line.includes('"aiTitle"')) {
@@ -76,7 +79,7 @@ function readHead(file) {
       if (!line) return;
       if (++lines > 400) return finish(); // head only, but scan all 400 (titles appear early)
       let o; try { o = JSON.parse(line); } catch { return; }
-      if (!cwd && o.cwd) cwd = o.cwd;
+      if (!cwd && o.cwd) cwd = slash(o.cwd);
       if (!gitBranch && o.gitBranch) gitBranch = o.gitBranch;
       if (o.permissionMode) permissionMode = o.permissionMode;
       if (o.type === 'custom-title' && o.customTitle) customTitle = o.customTitle;
@@ -163,7 +166,7 @@ function isNoise(text) {
 const liveMetaCache = new Map();
 export async function claudeLiveMeta(cwd, sessionId) {
   if (!cwd || !isSessionId(sessionId)) return {};
-  const file = join(PROJECTS_DIR, cwd.replace(/\//g, '-'), `${sessionId}.jsonl`);
+  const file = join(PROJECTS_DIR, projectDir(cwd), `${sessionId}.jsonl`);
   let s;
   try { s = await stat(file); } catch { return {}; }
   const key = `${s.mtimeMs}:${s.size}`;
@@ -253,7 +256,7 @@ export function keepCliTitles(sessions) {
 // runs), in folders a session can open.
 export async function cliHistory() {
   const past = (kind, id, cwd, title, at, gitBranch = '') =>
-    ({ sessionId: id, kind, cwd: cwd || '', gitBranch: gitBranch || '', title: cliTitles()[id] || title || '(untitled session)', mode: null, lastModified: at || 0, sizeKb: 0 });
+    ({ sessionId: id, kind, cwd: slash(cwd || ''), gitBranch: gitBranch || '', title: cliTitles()[id] || title || '(untitled session)', mode: null, lastModified: at || 0, sizeKb: 0 });
   const agy = indexRows(join(homedir(), '.gemini', 'antigravity-cli', 'conversation_summaries.db'),
     `SELECT conversation_id id, title, workspace_uris ws, last_modified_time t FROM conversation_summaries
      WHERE nesting_depth = 0 ORDER BY last_modified_time DESC LIMIT ${MAX_RESULTS}`)
