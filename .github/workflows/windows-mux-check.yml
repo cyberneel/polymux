@@ -14,26 +14,25 @@ jobs:
       matrix:
         os: [windows-latest, windows-2022]
         psmux:
-          - { tag: v3.3.8, sha: 1ad127ba937194a890b933a73d9b023e297bd73dc742abd841bf159984c2effe }
-          - { tag: v3.4.0, sha: a66b6be7c13c6fa0dc3660a267b9e34eaa91a4eb7f07fbd55a0468018bd0f721 }
+          - { tag: v3.3.8, sha: 66cf61354c473b35d4f0c06c57384fc46d61ffdb }
+          - { tag: v3.4.0, sha: 20aa1d7254ee93f64dafa059ef89341d9767470a }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: npm ci
-      - name: Get psmux, checked against its published hash
+      # From source: GitHub's download servers answer psmux's release files with error 618 (2026-12-13).
+      - uses: actions/checkout@v4
+        with: { repository: psmux/psmux, ref: "${{ matrix.psmux.sha }}", path: psmux, persist-credentials: false }
+      - name: Build psmux
         shell: pwsh
-        env: { GH_TOKEN: "${{ github.token }}" }
+        working-directory: psmux
         run: |
-          $zip = "$env:RUNNER_TEMP\psmux.zip"
-          gh release download ${{ matrix.psmux.tag }} -R psmux/psmux -p psmux-${{ matrix.psmux.tag }}-windows-x64.zip -O $zip
-          if ($LASTEXITCODE) { throw 'psmux download failed' }
-          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne '${{ matrix.psmux.sha }}') { throw 'psmux hash mismatch' }
-          Expand-Archive $zip "$env:RUNNER_TEMP\psmux"
-          $exe = Get-ChildItem "$env:RUNNER_TEMP\psmux" -Recurse -Filter *.exe; $exe | Format-Table FullName, Length
-          $exe[0].DirectoryName | Out-File $env:GITHUB_PATH -Append
+          cargo build --release --locked --bin psmux --bin tmux
+          if ($LASTEXITCODE) { throw 'psmux build failed' }
+          "$PWD\target\release" | Out-File $env:GITHUB_PATH -Append
       - run: node scripts/mux-check.mjs
   wsl:
     runs-on: windows-2025 # the image with WSL 2
