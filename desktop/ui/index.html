@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Polymux</title>
+<style>
+  :root { --bg: #fff; --fg: #1d2330; --muted: #596273; --line: #c4c9d4; --hover: #f4f5f8; --red: #b4364a; color-scheme: light dark; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #14161b; --fg: #e9ebf1; --muted: #a3aab8; --line: #4a505c; --hover: #1d2027; --red: #f0899a; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, 'Segoe UI', sans-serif; }
+  main { width: min(520px, 100%); }
+  h1 { margin: 0 0 4px; font-size: 22px; font-weight: 600; letter-spacing: -.02em; }
+  p { margin: 0 0 16px; color: var(--muted); }
+  button { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; cursor: pointer; }
+  button:hover { background: var(--hover); border-color: var(--fg); }
+  :focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+  #places { display: grid; gap: 10px; }
+  #places button { text-align: left; }
+  b { display: block; font-weight: 600; }
+  small { color: var(--muted); font-size: 14px; }
+  code { font: 14px ui-monospace, Consolas, monospace; }
+  pre { margin: 0 0 16px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; overflow: auto; max-height: 40vh; white-space: pre-wrap; font: 13px/1.45 ui-monospace, Consolas, monospace; }
+  .row { display: flex; gap: 10px; }
+  .bad { color: var(--red); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <section id="choose" hidden>
+    <h1>Where should your sessions run?</h1>
+    <p>You can change this later from the Polymux icon in the taskbar.</p>
+    <div id="places"></div>
+  </section>
+  <section id="wait" role="status" hidden>
+    <h1 id="wait-title"></h1>
+    <p id="wait-note"></p>
+  </section>
+  <section id="failed" role="alert" hidden>
+    <h1 id="failed-title" class="bad"></h1>
+    <pre id="log" tabindex="0"></pre>
+    <div class="row"><button id="fix"></button><button id="other">Choose another place</button></div>
+  </section>
+</main>
+<script>
+  const { invoke } = window.__TAURI__.core;
+  const $ = (id) => document.getElementById(id);
+  const only = (id) => { for (const s of document.querySelectorAll('section')) s.hidden = s.id !== id; };
+  const wait = (title, note) => { $('wait-title').textContent = title; $('wait-note').textContent = note; only('wait'); };
+  const fail = (title, log, label, fix) => {
+    $('failed-title').textContent = title; $('log').textContent = log; $('log').hidden = !log;
+    $('fix').textContent = label; $('fix').onclick = fix;
+    only('failed');
+  };
+
+  async function start(place) {
+    wait('Starting Polymux…', place === 'windows' ? '' : `The first start in ${place} takes a minute: Polymux unpacks itself there.`);
+    try { await invoke('start', { place }); } catch (e) { // when it works, the window moves on to the dashboard
+      if (e.no_tmux) fail(`Polymux needs tmux in ${place}`, '', 'Install tmux', () => installTmux(place));
+      else fail('Polymux didn’t start', e.log ?? String(e), 'Try again', () => start(place));
+    }
+  }
+  async function installTmux(distro) {
+    wait('Installing tmux…', `With ${distro}’s own package manager.`);
+    try { await invoke('install_tmux', { distro }); } catch (e) { return fail('tmux didn’t install', e.log ?? String(e), 'Try again', () => installTmux(distro)); }
+    start(distro);
+  }
+  function choose(distros) {
+    const add = (name, note, place) => {
+      const b = $('places').appendChild(document.createElement('button'));
+      b.append(Object.assign(document.createElement('b'), { textContent: name }), Object.assign(document.createElement('small'), { textContent: note }));
+      b.onclick = () => start(place);
+    };
+    $('places').replaceChildren();
+    add('Windows', 'In PowerShell, with your Windows folders and tools.', 'windows');
+    for (const d of distros) add(`${d} (WSL)`, 'In Linux, with the folders and tools you have there.', d);
+    if (!distros.length) {
+      const p = $('places').appendChild(document.createElement('p'));
+      p.innerHTML = 'Prefer Linux? Run <code>wsl --install</code> in a terminal, restart the computer, then choose again here.';
+    }
+    only('choose');
+    $('places').firstChild.focus();
+  }
+
+  invoke('places').then(({ chosen, distros }) => {
+    $('other').onclick = () => choose(distros);
+    if (location.search === '?stopped') fail('Polymux stopped', 'Your sessions are still running. Start it again to get back to them.', 'Start again', () => start(chosen));
+    else if (chosen && location.search !== '?choose') start(chosen);
+    else choose(distros);
+  });
+</script>
+</body>
+</html>

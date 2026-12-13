@@ -1,0 +1,99 @@
+# The Windows app: builds its installer, then installs and uses it on clean Windows machines, with sessions
+# on Windows itself and in WSL. The installer is this run's "Polymux-windows" artifact. It isn't signed yet.
+name: windows-app
+on:
+  workflow_dispatch:
+  push:
+    branches: [windows-spike]
+permissions:
+  contents: read
+jobs:
+  linux: # what the app unpacks inside WSL
+    runs-on: ubuntu-22.04 # an old glibc, so that it runs in older distributions too
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci && npm run build && node desktop/payload.mjs
+      - uses: actions/upload-artifact@v4
+        with: { name: polymux-linux, path: desktop/payload/polymux-linux.tar.gz, if-no-files-found: error }
+
+  installer:
+    needs: linux
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      # From source: GitHub's download servers answer psmux's release files with error 618 (2026-12-13).
+      - uses: actions/checkout@v4
+        with: { repository: psmux/psmux, ref: 20aa1d7254ee93f64dafa059ef89341d9767470a, path: psmux, persist-credentials: false } # v3.4.0
+      - name: Build psmux
+        working-directory: psmux
+        run: |
+          cargo build --release --locked --bin psmux --bin tmux
+          if ($LASTEXITCODE) { throw 'psmux build failed' }
+          "$PWD\target\release" | Out-File $env:GITHUB_PATH -Append
+      - run: npm ci
+      - run: npm run build
+      - run: node desktop/payload.mjs
+        env: { PSMUX_LICENSE: psmux/LICENSE }
+      - uses: actions/download-artifact@v4
+        with: { name: polymux-linux, path: desktop/payload }
+      - run: cargo test --locked
+        working-directory: desktop
+      - run: npx --yes @tauri-apps/cli@2 build
+        working-directory: desktop
+      - uses: actions/upload-artifact@v4
+        with: { name: Polymux-windows, path: desktop/target/release/bundle/nsis/*-setup.exe, if-no-files-found: error }
+
+  try:
+    needs: installer
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2022 }
+          - { os: windows-2025, wsl: Ubuntu-24.04 } # the image with WSL 2
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v4
+        with: { name: Polymux-windows, path: setup }
+      - name: A stand-in for Claude Code
+        run: |
+          mkdir standin | Out-Null
+          Set-Content standin\standin.cmd '@cmd /k'
+          "$PWD\standin" | Out-File $env:GITHUB_PATH -Append
+      - name: Install
+        run: |
+          $setup = Get-Item setup\*-setup.exe
+          "$($setup.Name)  $([math]::Round($setup.Length / 1MB)) MB"
+          $p = Start-Process $setup /S -PassThru -Wait
+          if ($p.ExitCode) { throw "the installer ended with $($p.ExitCode)" }
+          $exe = "$env:LOCALAPPDATA\Polymux\polymux-desktop.exe"
+          if (!(Test-Path $exe)) { Get-ChildItem "$env:LOCALAPPDATA\Polymux"; throw 'not installed' }
+          "EXE=$exe" | Out-File $env:GITHUB_ENV -Append
+      - name: Use it, with sessions on Windows
+        run: node scripts/app-check.mjs $env:EXE windows shots
+      - name: Update it while it runs, then uninstall it while it runs
+        if: ${{ !cancelled() && env.EXE }}
+        run: ./scripts/update-check.ps1
+      - name: A fresh WSL distribution, without tmux
+        if: ${{ !cancelled() && matrix.wsl && env.EXE }}
+        run: |
+          wsl.exe --install ${{ matrix.wsl }} --no-launch
+          wsl.exe -d ${{ matrix.wsl }} -u root -e bash -c 'apt-get purge -y -qq tmux >/dev/null 2>&1; printf "#!/bin/bash\nexec bash --norc\n" > /usr/local/bin/standin; chmod +x /usr/local/bin/standin; ls -l /usr/local/bin/standin; command -v tmux || echo no tmux'
+          Start-Process (Get-Item setup\*-setup.exe) /S -Wait
+          Remove-Item "$env:LOCALAPPDATA\com.cyberneel.polymux\place" -ErrorAction SilentlyContinue
+      - name: Use it, with sessions in WSL
+        if: ${{ !cancelled() && matrix.wsl && env.EXE }}
+        run: node scripts/app-check.mjs $env:EXE ${{ matrix.wsl }} shots
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: "shots-${{ matrix.os }}", path: shots }

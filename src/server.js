@@ -987,6 +987,8 @@ async function snapshotAndExit() {
 }
 process.on('SIGTERM', snapshotAndExit);
 process.on('SIGINT', snapshotAndExit);
+// The desktop app holds our stdin open, so when it goes, however it goes, we stop too (Windows has no SIGTERM).
+if (process.env.POLYMUX_STOP_WITH_STDIN) process.stdin.on('end', snapshotAndExit).on('error', snapshotAndExit).resume();
 
 // Warm the pricing cache in the background so the first Usage load is instant.
 getPricing()

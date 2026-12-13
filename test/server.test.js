@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -10,14 +10,14 @@ import { slash } from '../src/platform.js';
 
 // The real server as a browser uses it, with a stand-in CLI, a private tmux server and a scratch
 // HOME that has a space in its name (Windows user folders often do).
-const home = mkdtempSync(join(tmpdir(), 'polymux server '));
+const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'polymux server '))); // GitHub's Windows gives RUNNER~1
 const proj = join(home, 'My project');
 const bin = join(home, 'bin');
 mkdirSync(proj); mkdirSync(bin);
 const LOG = join(home, 'cli.log');
 writeFileSync(join(bin, 'fakeclaude.cjs'), `
 const log = (o) => require('fs').appendFileSync(${JSON.stringify(LOG)}, JSON.stringify(o) + '\\n');
-log({ argv: process.argv.slice(2), session: process.env.POLYMUX_SESSION, cwd: process.cwd(), ro: process.env.POLYMUX_RO });
+log({ argv: process.argv.slice(2), session: process.env.POLYMUX_SESSION, cwd: process.cwd(), ro: process.env.POLYMUX_RO, leaked: [process.env.PORT, process.env.POLYMUX_PASSWORD].filter(Boolean) });
 process.stdin.setRawMode(true); process.stdin.resume(); process.stdout.write('\\u276f ');
 let buf = ''; process.stdin.on('data', (d) => { for (const c of String(d)) {
   if (c !== '\\r') { buf += c; process.stdout.write(c); continue; }
@@ -34,7 +34,7 @@ const server = spawn(process.execPath, ['src/server.js'], {
   cwd: fileURLToPath(new URL('..', import.meta.url)),
   env: { ...process.env, HOME: home, USERPROFILE: home, PATH: `${bin}${delimiter}${process.env.PATH}`, PORT: String(port), POLYMUX_BIND: '127.0.0.1',
     POLYMUX_PASSWORD: 'test-password', POLYMUX_SECRET: 'test-secret', POLYMUX_ROOTS: home, POLYMUX_TMUX_SOCKET: socket, POLYMUX_LAUNCH: 'fakeclaude',
-    POLYMUX_MCP_TOKEN_READONLY: "ro'token", POLYMUX_SESSION_MCP: 'on', POLYMUX_RESTORE: 'off', POLYMUX_PUBLIK: 'off', POLYMUX_UPDATE_CHECK: 'off', POLYMUX_TURN_TELEMETRY: 'off' },
+    POLYMUX_MCP_TOKEN_READONLY: "ro'token", POLYMUX_SESSION_MCP: 'on', POLYMUX_RESTORE: 'off', POLYMUX_PUBLIK: 'off', POLYMUX_UPDATE_CHECK: 'off', POLYMUX_TURN_TELEMETRY: 'off', POLYMUX_STOP_WITH_STDIN: '1' },
 });
 for (const s of [server.stdout, server.stderr]) s.on('data', (d) => { out += d; });
 test.after(() => { server.kill(); try { execFileSync('tmux', ['-L', socket, 'kill-server'], { stdio: 'pipe' }); } catch {} });
@@ -58,7 +58,8 @@ test('log in, start a session, type into it from the browser, move files, close 
   const { name, error } = await json('/api/sessions', { method: 'POST', json: { dir: proj, title: 'First one', prompt: 'say “hi” — ✓' } });
   assert.ok(name, error);
   await until('the prompt is typed in', () => log().some((l) => l.line === 'say “hi” — ✓'));
-  const { argv, session, cwd, ro } = log()[0];
+  const { argv, session, cwd, ro, leaked } = log()[0];
+  assert.deepEqual(leaked, []); // our port and password stay out of sessions
   assert.deepEqual([session, slash(cwd).toLowerCase(), ro], [name, slash(proj).toLowerCase(), "ro'token"]);
   assert.equal(JSON.parse(readFileSync(argv[argv.indexOf('--mcp-config') + 1], 'utf8')).mcpServers.polymux.type, 'http');
   assert.match(argv[argv.indexOf('--append-system-prompt') + 1], /^You are one of several Polymux sessions .* burns tokens fast/);
@@ -91,4 +92,8 @@ test('log in, start a session, type into it from the browser, move files, close 
   assert.equal(closed, 4404);
   assert.ok(!(await json('/api/sessions')).sessions.some((x) => x.name === name));
   assert.ok(!existsSync(join(home, '.claude', 'cc-deck', 'launch', `${name}.ps1`)));
+
+  server.stdin.end(); // how the desktop app stops it
+  await until('the server stops', () => server.exitCode !== null);
+  assert.equal(server.exitCode, 0);
 });

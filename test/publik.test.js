@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const home = mkdtempSync(join(tmpdir(), 'publik-test-'));
-Object.assign(process.env, { HOME: home, XDG_CONFIG_HOME: join(home, '.config'), POLYMUX_SECRET: 's', PUBLIK_ORIGIN: 'https://publik.test', PUBLIK_APP_TOKEN: 'pat_test' });
+Object.assign(process.env, { HOME: home, USERPROFILE: home, LOCALAPPDATA: join(home, 'AppData', 'Local'), XDG_CONFIG_HOME: join(home, '.config'), POLYMUX_SECRET: 's', PUBLIK_ORIGIN: 'https://publik.test', PUBLIK_APP_TOKEN: 'pat_test' });
 for (const k of ['PUBLIK_API_KEY', 'DO_NOT_TRACK', 'PUBLIK_TELEMETRY']) delete process.env[k];
 const { fold, sessionToken, registerPublikRoute, runGate, required } = await import('../src/publik-deck.js');
 const { default: Fastify } = await import('fastify');

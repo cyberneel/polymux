@@ -101,7 +101,7 @@ async function deaf(t, drop) {
 let buf = '', drop = ${drop}; process.stdin.setRawMode(true); process.stdin.resume();
 const show = () => process.stdout.write('\\x1b[2J\\x1b[H────\\r\\n❯ ' + buf + '\\r\\n────\\r\\n  auto mode on'); show();
 process.stdin.on('data', (d) => { for (const c of d.toString()) {
-  if (c !== '\\r') buf += c; else if (drop-- <= 0) { require('fs').appendFileSync('${out}', 'line:' + buf + '\\n'); buf = ''; } } show(); });`);
+  if (c !== '\\r') buf += c; else if (drop-- <= 0) { require('fs').appendFileSync(${JSON.stringify(out)}, 'line:' + buf + '\\n'); buf = ''; } } show(); });`);
   tmux('new-session', '-d', '-s', name, '-x', '140', '-y', '30', `node ${join(dir, 'deaf.cjs')}`);
   t.after(() => { try { tmux('kill-session', '-t', name); } catch {} });
   await sleep(600);
@@ -125,6 +125,7 @@ test('unsent: only our text in the input row, never a menu or an echoed message'
   assert.equal(unsent('────\n❯ [Pasted text #1 +3 lines]\n────', 'a long brief'), true);
   assert.equal(unsent('────\n❯ \n  12k tokens ok', 'ok'), false);
   assert.equal(unsent('❯ 1. Yes\n  2. No', '1. Yes'), false);
+  assert.equal(unsent('❯ go ahead\n● On it.\n❯', 'go ahead'), false); // psmux: an empty row without its space
 });
 
 test('a numbered list in the conversation is not a menu', async (t) => {

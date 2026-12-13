@@ -1,0 +1,6 @@
+{
+  "identifier": "main",
+  "description": "The first-run page starts the server.",
+  "windows": ["main"],
+  "permissions": ["allow-places", "allow-start", "allow-install-tmux"]
+}

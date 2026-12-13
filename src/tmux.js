@@ -16,10 +16,14 @@ const exec = promisify(execFile);
 // safe from "server exits when the last session closes" wiping everything.
 export const TMUX_ARGS = ['-L', config.tmuxSocket];
 
+// The first tmux call starts the tmux server, and every session inherits that call's environment. Our own
+// port and password don't belong there (a dev server started in a session would take PORT).
+const { PORT, POLYMUX_PASSWORD, POLYMUX_SECRET, CCDECK_PASSWORD, CCDECK_SECRET, POLYMUX_STOP_WITH_STDIN, ...SESSION_ENV } = process.env;
+
 // Run tmux with an argv array (never a shell string — no injection surface).
 async function tmux(args) {
   try {
-    const { stdout } = await exec('tmux', [...TMUX_ARGS, ...args], { maxBuffer: 4 * 1024 * 1024 });
+    const { stdout } = await exec('tmux', [...TMUX_ARGS, ...args], { maxBuffer: 4 * 1024 * 1024, env: SESSION_ENV });
     return stdout;
   } catch (err) {
     // tmux exits non-zero with "no server running" when there are no sessions.
@@ -232,6 +236,9 @@ async function waitPane(name, test, ms) {
   return false;
 }
 
+// A CLI's input row: ❯ Claude, › Codex, > agy. An empty one can lose its trailing space (psmux trims it).
+const INPUT_ROW = /^\s*[│┃]?\s*[❯›>](?:\s+|$)/;
+
 // Did the CLI take a typed seed? 'taken' (working, asking, or the text sits above the prompt),
 // 'typed' (seen at or below the prompt, or the prompt can't be found: Enter is safe there, as
 // an Enter on an empty prompt does nothing) or 'lost' (no trace anywhere: only then retype).
@@ -241,7 +248,7 @@ export function seedState(pane, text) {
   const lines = String(pane || '').split('\n');
   const head = String(text).split('\n').find((l) => l.trim())?.trim().slice(0, 30) || '';
   const seen = (l) => (head && l.includes(head)) || /\[Pasted/i.test(l);
-  const at = Math.max(lines.findLastIndex((l) => /^\s*[│┃]?\s*[❯›>]\s/.test(l)), 0); // the input row: ❯ Claude, › Codex, > agy
+  const at = Math.max(lines.findLastIndex((l) => INPUT_ROW.test(l)), 0);
   if (lines.slice(0, at).some(seen)) return 'taken';
   return lines.slice(at).some(seen) ? 'typed' : 'lost';
 }
@@ -356,8 +363,8 @@ async function scheduleBoot(name, { rename, seed, provider, line }) {
 // Never true while a menu is up: there an Enter would pick the highlighted option.
 export function unsent(pane, text) {
   if (menuOptions(pane).length) return false;
-  const row = String(pane || '').split('\n').findLast((l) => /^\s*[│┃]?\s*[❯›>]\s/.test(l)) || '';
-  const typed = row.replace(/^\s*[│┃]?\s*[❯›>]\s+/, '');
+  const row = String(pane || '').split('\n').findLast((l) => INPUT_ROW.test(l)) || '';
+  const typed = row.replace(INPUT_ROW, '');
   return typed.startsWith('[Pasted') || typed.startsWith(String(text).trim().slice(0, 30));
 }
 

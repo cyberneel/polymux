@@ -92,7 +92,7 @@ test('one that keeps quitting stops after three launches and shows as exited; Re
   assert.ok(await until(async () => (await session(name))?.exited, 5000));
 });
 
-test("tmux's right-click menus (Kill, Respawn, ...) are gone; right-click still reaches the app", async () => {
+test("tmux's right-click menus (Kill, Respawn, ...) are gone; right-click still reaches the app", { skip: process.platform === 'win32' && 'psmux has none' }, async () => {
   await initServer();
   const keys = tmux('list-keys', '-T', 'root').toString();
   assert.doesNotMatch(keys, /MouseDown3Status/);

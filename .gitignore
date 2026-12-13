@@ -7,3 +7,9 @@ public/terminal.js.map
 public/xterm.css
 public/sw.js
 *.log
+
+# Desktop app
+desktop/target/
+desktop/gen/
+desktop/payload/
+desktop/permissions/
