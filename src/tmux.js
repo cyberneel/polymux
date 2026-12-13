@@ -347,14 +347,31 @@ async function scheduleBoot(name, { rename, seed, provider, line }) {
   }
 }
 
+// Our text still sits in the CLI's input row (its last prompt row), so its Enter was lost.
+// Never true while a menu is up: there an Enter would pick the highlighted option.
+export function unsent(pane, text) {
+  if (menuOptions(pane).length) return false;
+  const row = String(pane || '').split('\n').findLast((l) => /^\s*[│┃]?\s*[❯›>]\s/.test(l)) || '';
+  const typed = row.replace(/^\s*[│┃]?\s*[❯›>]\s+/, '');
+  return typed.startsWith('[Pasted') || typed.startsWith(String(text).trim().slice(0, 30));
+}
+
 // Type a single line into a managed session's prompt and submit it. Used to
 // inject a context handoff into a running session. Keep `text` single-line —
-// embedded newlines would submit early.
+// embedded newlines would submit early. False: it is typed but the CLI never took the Enter.
+// Only the Enter is ever repeated, never the text, so a message can't go in twice.
 export async function sendText(name, text) {
   assertManaged(name);
   const line = (text || '').toString().replace(/[\r\n]+/g, ' ').trim();
-  if (!line) return;
+  if (!line) return true;
   await pasteSubmit(name, line);
+  for (let i = 0; ; i++) {
+    await sleep(500);
+    if (!unsent(await tmux(['capture-pane', '-p', '-J', '-t', name]).catch(() => ''), line)) return true;
+    if (i === 3) return false;
+    await leaveCopyMode(name);
+    await tmux(['send-keys', '-t', name, 'Enter']).catch(() => {});
+  }
 }
 
 // The numbered choices of the prompt on screen (permission dialog, question picker):
@@ -429,7 +446,7 @@ export async function answerPrompt(name, answer, waiting, expect) {
   assertManaged(name);
   await leaveCopyMode(name);
   const opts = await openMenu(name, waiting);
-  if (!opts.length) { await sendText(name, answer); return { typed: true }; }
+  if (!opts.length) return { typed: true, ...(!(await sendText(name, answer)) && { unsent: true }) };
   const pick = pickOption(opts, answer);
   if (!pick || (expect && pick.label !== expect)) return { opts, changed: !!pick };
   await tmux(['send-keys', '-t', name, ...(pick.keys || [pick.key])]);
@@ -460,8 +477,8 @@ export async function relayText(name, text, waiting) {
   const opts = await openMenu(name, waiting);
   if (opts.length && !isPicker(opts)) return { opts };
   if (opts.length && !(await closePicker(name))) return { opts, stuck: true };
-  await sendText(name, text);
-  return { dismissed: opts.length > 0 };
+  const sent = await sendText(name, text);
+  return { dismissed: opts.length > 0, ...(!sent && { unsent: true }) };
 }
 
 export const newSessionName = () => `${config.prefix}${Date.now().toString(36)}${crypto.randomBytes(3).toString('hex')}`;

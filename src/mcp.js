@@ -656,6 +656,7 @@ export function createMcpServer({ sessionControl = false, caller = '' } = {}) {
         const list = () => r.opts.map((o) => `${o.n}. ${o.label}`).join(' · ');
         if (r.stuck) return text(redact(`ERROR: ${who} is showing a question picker that didn't close, so nothing was sent. Options: ${list()}. The user needs to answer it in Polymux.`));
         if (r.opts) return text(redact(`ERROR: ${who} is waiting on a choice only the user can make, so nothing was sent: ${list()}. Ask the user to answer it in Polymux.`));
+        if (r.unsent) return text(redact(`ERROR: the message is typed into ${who} but it never took the Enter, so it hasn't started. Don't send it again; the user can press Enter there in Polymux.`));
         return text(redact(`${r.dismissed ? `Closed the question picker in ${who} and delivered the message as the answer` : `Delivered to ${who}`}. It's working on it now; the result isn't known until it replies.`));
       } catch (e) { return text(`ERROR: could not send — ${e.message}`); }
     });
@@ -681,6 +682,7 @@ export function createMcpServer({ sessionControl = false, caller = '' } = {}) {
         const r = await answerPrompt(s.name, answer, waitState(s), expect);
         if (r.changed) return text(redact(`ERROR: ${who} moved on to another question before that landed, so nothing was sent. It now shows: ${r.opts.map((o) => `${o.n}. ${o.label}`).join(' · ')}.`));
         if (r.opts) return text(redact(`ERROR: ${who} is showing a choice, so nothing was sent. Answer with one of: ${r.opts.map((o) => `${o.n}. ${o.label}`).join(' · ')}, or esc.`));
+        if (r.unsent) return text(redact(`ERROR: the answer is typed into ${who} but it never took the Enter. Don't send it again; the user can press Enter there in Polymux.`));
         if (r.typed) return text(redact(`Typed the answer into ${who}.`));
         return text(redact(r.key === 'Escape' ? `Pressed Esc in ${who}.` : `Chose ${r.key}. ${r.label} in ${who}${r.type ? ' and typed the answer' : ''}.`));
       } catch (e) { return text(`ERROR: could not answer — ${e.message}`); }

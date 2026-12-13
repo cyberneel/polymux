@@ -7,7 +7,7 @@ import { join } from 'node:path';
 
 // A private tmux server, so nothing lands on the real Polymux socket.
 process.env.POLYMUX_TMUX_SOCKET = `ccdeck-test-${process.pid}`;
-const { relayText, answerPrompt, openMenu } = await import('../src/tmux.js');
+const { relayText, answerPrompt, openMenu, unsent } = await import('../src/tmux.js');
 const tmux = (...a) => execFileSync('tmux', ['-L', process.env.POLYMUX_TMUX_SOCKET, ...a], { stdio: 'pipe' });
 const dir = mkdtempSync(join(tmpdir(), 'ccdeck-relay-'));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -92,6 +92,39 @@ test('agy: each question is skipped, then the text arrives', async (t) => {
   assert.deepEqual(await relayText(p.name, 'Blue and Large', null), { dismissed: true });
   await sleep(300);
   assert.equal(p.log(), 'line:Blue and Large\n');
+});
+
+// A CLI that swallows an Enter keeps the text in its prompt: press Enter again, never type twice.
+async function deaf(t, drop) {
+  const name = `ccdeck-deaf${++n}`, out = join(dir, `${n}.log`);
+  writeFileSync(join(dir, 'deaf.cjs'), `
+let buf = '', drop = ${drop}; process.stdin.setRawMode(true); process.stdin.resume();
+const show = () => process.stdout.write('\\x1b[2J\\x1b[H────\\r\\n❯ ' + buf + '\\r\\n────\\r\\n  auto mode on'); show();
+process.stdin.on('data', (d) => { for (const c of d.toString()) {
+  if (c !== '\\r') buf += c; else if (drop-- <= 0) { require('fs').appendFileSync('${out}', 'line:' + buf + '\\n'); buf = ''; } } show(); });`);
+  tmux('new-session', '-d', '-s', name, '-x', '140', '-y', '30', `node ${join(dir, 'deaf.cjs')}`);
+  t.after(() => { try { tmux('kill-session', '-t', name); } catch {} });
+  await sleep(600);
+  return { name, log: () => (existsSync(out) ? readFileSync(out, 'utf8') : '') };
+}
+
+test('a lost Enter is pressed again and the message goes in once', async (t) => {
+  const p = await deaf(t, 2);
+  assert.deepEqual(await relayText(p.name, 'please requeue the job', false), { dismissed: false });
+  assert.equal(p.log(), 'line:please requeue the job\n');
+});
+
+test('a message the CLI never takes is reported, not called delivered', async (t) => {
+  const p = await deaf(t, 99);
+  assert.deepEqual(await relayText(p.name, 'please requeue the job', false), { dismissed: false, unsent: true });
+  assert.equal(p.log(), '');
+});
+
+test('unsent: only our text in the input row, never a menu or an echoed message', () => {
+  assert.equal(unsent('❯ go ahead\n● On it.\n────\n❯ \n  auto mode on', 'go ahead'), false);
+  assert.equal(unsent('────\n❯ [Pasted text #1 +3 lines]\n────', 'a long brief'), true);
+  assert.equal(unsent('────\n❯ \n  12k tokens ok', 'ok'), false);
+  assert.equal(unsent('❯ 1. Yes\n  2. No', '1. Yes'), false);
 });
 
 test('a numbered list in the conversation is not a menu', async (t) => {

@@ -529,6 +529,7 @@ app.post('/api/sessions/:name/send', async (req, reply) => {
     if (!s) return reply.code(410).send({ error: 'That Deep Session has ended.' });
     const r = await relayText(s.name, text, waitState(s));
     if (r.opts) return reply.code(409).send({ error: 'It is waiting on a choice. Answer it in Polymux first; nothing was sent.' });
+    if (r.unsent) return reply.code(409).send({ error: 'It is typed in, but the session did not take the Enter. Press Enter there in Polymux.' });
     return { ok: true };
   } catch (err) {
     return reply.code(err.statusCode || 500).send({ error: err.message });
