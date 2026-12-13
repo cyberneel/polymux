@@ -1,4 +1,5 @@
-# Does psmux (a native Windows tmux) carry Polymux? Runs scripts/mux-check.mjs, nothing is built or shipped.
+# Can Polymux run on Windows? Natively on psmux (a Windows tmux), and inside WSL with real tmux.
+# Nothing is built or shipped.
 name: windows-mux-check
 on:
   push:
@@ -6,7 +7,8 @@ on:
 permissions:
   contents: read
 jobs:
-  check:
+  native:
+    name: native (${{ matrix.os }}, psmux ${{ matrix.psmux.tag }})
     strategy:
       fail-fast: false
       matrix:
@@ -31,3 +33,31 @@ jobs:
           $exe = Get-ChildItem "$env:RUNNER_TEMP\psmux" -Recurse -Filter *.exe; $exe | Format-Table FullName, Length
           $exe[0].DirectoryName | Out-File $env:GITHUB_PATH -Append
       - run: node scripts/mux-check.mjs
+  wsl:
+    runs-on: windows-2025 # the image with WSL 2
+    timeout-minutes: 25
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - run: wsl.exe --install Ubuntu-24.04 --no-launch
+      - name: Node, tmux and Polymux inside the distro
+        shell: bash
+        run: |
+          MSYS_NO_PATHCONV=1 wsl.exe -d Ubuntu-24.04 -u root -e bash -euo pipefail -s <<'EOF'
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq </dev/null
+          apt-get install -y -qq tmux python3 make g++ xz-utils curl ca-certificates </dev/null >/dev/null
+          cd /tmp
+          base=https://nodejs.org/dist/latest-v22.x
+          curl -fsSLO $base/SHASUMS256.txt
+          grep -E 'linux-x64.tar.xz$' SHASUMS256.txt > node.sha
+          curl -fsSLO $base/$(awk '{print $2}' node.sha)
+          sha256sum -c node.sha
+          tar -xJf node-*-linux-x64.tar.xz -C /usr/local --strip-components=1
+          cp -r $(ls -d /mnt/*/a/polymux/polymux | head -1) ~/polymux
+          cd ~/polymux
+          /usr/local/bin/npm ci </dev/null
+          /usr/local/bin/npm run build </dev/null
+          EOF
+      - shell: pwsh
+        run: ./scripts/wsl-check.ps1

@@ -18,7 +18,8 @@
   },
   "os": [
     "linux",
-    "darwin"
+    "darwin",
+    "win32"
   ],
   "scripts": {
     "setup": "bash setup.sh",
