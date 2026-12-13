@@ -1,0 +1,33 @@
+# Does psmux (a native Windows tmux) carry Polymux? Runs scripts/mux-check.mjs, nothing is built or shipped.
+name: windows-mux-check
+on:
+  push:
+    branches: [windows-spike]
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-2022]
+        psmux:
+          - { tag: v3.3.8, sha: 1ad127ba937194a890b933a73d9b023e297bd73dc742abd841bf159984c2effe }
+          - { tag: v3.4.0, sha: a66b6be7c13c6fa0dc3660a267b9e34eaa91a4eb7f07fbd55a0468018bd0f721 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - name: Get psmux, checked against its published hash
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP\psmux.zip"
+          Invoke-WebRequest "https://github.com/psmux/psmux/releases/download/${{ matrix.psmux.tag }}/psmux-${{ matrix.psmux.tag }}-windows-x64.zip" -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne '${{ matrix.psmux.sha }}') { throw 'psmux hash mismatch' }
+          Expand-Archive $zip "$env:RUNNER_TEMP\psmux"
+          $exe = Get-ChildItem "$env:RUNNER_TEMP\psmux" -Recurse -Filter *.exe; $exe | Format-Table FullName, Length
+          $exe[0].DirectoryName | Out-File $env:GITHUB_PATH -Append
+      - run: node scripts/mux-check.mjs
