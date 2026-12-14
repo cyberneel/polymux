@@ -73,7 +73,7 @@ export const codex = {
     let flags = '';
     if (config.sessionMcp && config.mcpTokenReadonly) {
       const url = `http://127.0.0.1:${config.port}/mcp`;
-      flags += ` -c 'mcp_servers.polymux.url="${url}"' -c 'mcp_servers.polymux.bearer_token_env_var="POLYMUX_RO"'`;
+      flags += ` -c 'mcp_servers.polymux.url="${url}"' -c 'mcp_servers.polymux.bearer_token_env_var="POLYMUX_RO"' -c 'mcp_servers.polymux.env_http_headers={"X-Polymux-Session"="POLYMUX_SESSION"}'`;
     }
     // Only once trusted: an untrusted hook stops the TUI on a "Hooks need review" modal.
     if (turnTelemetry() && await (hooksTrusted ??= trustCodexHooks().catch(() => false))) flags += hookOverrides().map((o) => ` -c '${o}'`).join('');

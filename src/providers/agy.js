@@ -77,8 +77,8 @@ const usageErr = (d) => d?.type !== 'ERROR_MESSAGE' ? null
 
 // Register (idempotently) the read-only Polymux MCP with agy, so every agy session
 // gets the handoff-aware toolset. agy has no per-launch MCP flag, so this persists
-// to agy's own config; the static bearer goes in an Authorization header. Called
-// once at startup when session-MCP wiring is enabled. Best-effort: agy may be
+// to agy's own config. It goes through src/mcp-stdio.js, which adds the session's
+// name (agy can't). Called once at startup when session-MCP wiring is enabled. Best-effort: agy may be
 // absent (that's fine — the provider still lists) so failures are swallowed.
 export async function registerAgyMcp() {
   if (!config.sessionMcp || !config.mcpTokenReadonly) return;
@@ -87,8 +87,8 @@ export async function registerAgyMcp() {
   // Drop the entry registered under the old cc-deck name, or agy would load the tools twice.
   await pexec(bin[0], [...bin.slice(1), 'mcp', 'remove', 'cc-deck']).catch(() => {});
   try {
-    await pexec(bin[0], [...bin.slice(1), 'mcp', 'add', '--type', 'http',
-      '--header', `Authorization: Bearer ${config.mcpTokenReadonly}`, 'polymux', url]);
+    await pexec(bin[0], [...bin.slice(1), 'mcp', 'add', '--type', 'stdio',
+      '--env', `POLYMUX_RO=${config.mcpTokenReadonly}`, 'polymux', '--', process.execPath, join(import.meta.dirname, '..', 'mcp-stdio.js'), url]);
   } catch { /* agy not installed / add failed — agy sessions just launch without the MCP */ }
 }
 

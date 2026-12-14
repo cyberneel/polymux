@@ -369,11 +369,16 @@ export async function setFridayLink(l) {
   await mkdir(dirname(FRIDAY_LINK), { recursive: true });
   await writeAtomic(FRIDAY_LINK, JSON.stringify(fridayLink), { mode: 0o600 });
 }
-async function askFriday(args) {
+// How a session works with Friday. Also the server's instructions, which Claude and Codex show even
+// while the tools themselves are deferred; agy only reads the tool's description.
+const FRIDAY_HOW = "Friday is the user's assistant and knows their tasks, projects, notes, calendars, decisions and past work, and already follows this session's progress. When you need any of that, ask Friday with polymux's ask_friday instead of asking the user to repeat it. Use this ask_friday, not another Friday connector: it tells Friday which session is asking. A change Friday proposes waits for the user's approval in Friday: tell the user, don't retry. The outcome comes back as a note (pending_notes).";
+
+// `caller` goes along so Friday knows a session is asking, and which one, not the user.
+async function askFriday(args, caller) {
   try {
     const r = await fetch(fridayLink.url, {
       method: 'POST',
-      headers: { authorization: `Bearer ${fridayLink.token}`, 'content-type': 'application/json' },
+      headers: { authorization: `Bearer ${fridayLink.token}`, 'content-type': 'application/json', ...(caller && { 'x-polymux-session': caller }) },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'ask_friday', arguments: args } }),
       signal: AbortSignal.timeout(600_000), // a Friday turn can run for minutes
     });
@@ -384,7 +389,8 @@ async function askFriday(args) {
 
 // `caller`: the Polymux session (tmux name) on the other end, '' for an outside chat or Friday.
 export function createMcpServer({ sessionControl = false, caller = '' } = {}) {
-  const server = new McpServer({ name: 'polymux', version: '1.0.0' });
+  const friday = !sessionControl && fridayLink; // not for Friday itself (the static bearer)
+  const server = new McpServer({ name: 'polymux', version: '1.0.0' }, friday && caller ? { instructions: FRIDAY_HOW } : {});
 
   server.registerTool('search_sessions', {
     title: 'Search past Deep Sessions',
@@ -545,16 +551,15 @@ export function createMcpServer({ sessionControl = false, caller = '' } = {}) {
     }, async ({ target_id, url }) => { try { return text(JSON.stringify(await releaseTab({ target_id, url }))); } catch (e) { return text('Could not release: ' + e.message); } });
   }
 
-  // Not for Friday itself (the static bearer).
-  if (!sessionControl && fridayLink) {
+  if (friday) {
     server.registerTool('ask_friday', {
       title: 'Ask Friday',
-      description: "Ask Friday, the user's assistant, about their tasks, projects, notes, calendars or past work, or have it change something there. The user's own notes and tasks (indrajaal) live here: \"make a note in Friday\" or \"in indrajaal\" means ask_friday with the note's full content. Pass the request close to verbatim; pass conversationId from the reply to continue that thread. When Friday proposes a change it waits for the user's approval in Friday: tell the user, don't retry.",
+      description: "Ask Friday, the user's assistant, about their tasks, projects, notes, calendars or past work, or have it change something there. The user's own notes and tasks (indrajaal) live here: \"make a note in Friday\" or \"in indrajaal\" means ask_friday with the note's full content. Pass the request close to verbatim; pass conversationId from the reply to continue that thread. " + FRIDAY_HOW,
       inputSchema: {
         message: z.string().min(1).describe('What to ask or tell Friday'),
         conversationId: z.string().optional().describe('Continue an existing Friday conversation'),
       },
-    }, askFriday);
+    }, (args) => askFriday(args, caller));
   }
 
   // Session-control tools (spawn/drive real claude processes) — only exposed to
