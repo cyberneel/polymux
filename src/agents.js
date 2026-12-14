@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { dirname, join } from 'node:path';
-import { readFileSync, openSync, readSync, fstatSync, closeSync, readdirSync, readlinkSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, openSync, readSync, fstatSync, closeSync, readdirSync, readlinkSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { swr } from './swr.js';
 import { getProvider, runsClaude } from './providers/index.js';
@@ -92,6 +92,8 @@ export function tail(file) {
   } catch { return null; } finally { if (fd !== undefined) closeSync(fd); }
 }
 const descendants = (pid) => childPids(pid).flatMap((c) => [c, ...descendants(c)]);
+const HAS_PROC = existsSync('/proc/self/task');
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 // Codex/agy aren't in `claude agents`; their own transcript stands in. The provider spots it among
 // the files the pane's processes hold open (exact even with several sessions in one dir); newest
 // wins if they hold more than one. Its end says busy or idle, and its id is what resume takes.
@@ -158,7 +160,12 @@ export async function attachAgents(sessions) {
 // Two passes so a directory-shared guess never overrides a confident match:
 //   1. by claude PID (the pane's child), the resumed id, or the job a parked pane
 //      handed off to — unambiguous.
-//   2. cwd fallback, but ONLY when exactly one unused agent is in that directory.
+//   2. a claude further down the pane's process tree (a wrapper started it). Where processes
+//      can't be read (no /proc: macOS): cwd, but ONLY when exactly one unused live agent is
+//      in that directory.
+// Where they can, an agent that isn't under the pane is never its own: `claude agents` is up to
+// 10s old, so a session recreated in the same folder took over the killed one's conversation,
+// and its old reply and notes with it (task-732).
 // Guessing among several sessions that share a cwd mislabels them — e.g. a big/idle
 // session that `claude agents` doesn't report would otherwise steal a sibling's
 // agent (and its title). When we can't match confidently, we leave the session
@@ -194,7 +201,8 @@ export function matchAgents(sessions, all) {
     if (a) assign(s, a); else pending.push(s);
   }
   for (const s of pending) {
-    const cands = agents.filter((x) => !used.has(x) && x.cwd === s.dir);
+    const under = HAS_PROC && s.panePid ? descendants(s.panePid) : null;
+    const cands = agents.filter((x) => !used.has(x) && (under ? under.includes(x.pid) : x.cwd === s.dir && alive(x.pid)));
     if (cands.length === 1) { used.add(cands[0]); assign(s, cands[0]); }
     else assign(s, null); // ambiguous or none → don't guess; keep the Polymux label
   }

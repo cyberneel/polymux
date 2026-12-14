@@ -38,6 +38,16 @@ test('a parked pane maps to its job and is flagged with its main conversation', 
   assert.equal(s.parked, undefined);
 });
 
+test('a new session never takes over the one it replaced in the same folder', async (t) => {
+  const kid = spawn('sleep', ['30']); // the new pane's claude, not in the (older) agents list yet
+  t.after(() => kid.kill());
+  await new Promise((r) => kid.once('spawn', r));
+  const old = { kind: 'interactive', pid: 1, cwd: '/w', sessionId: 'old', status: 'idle' };
+  const pane = () => ({ name: 'ccdeck-new', dir: '/w', panePid: process.pid, paneCommand: 'claude' });
+  assert.equal(matchAgents([pane()], [old])[0].liveSessionId, null);
+  assert.equal(matchAgents([pane()], [old, { ...old, pid: kid.pid, sessionId: 'new' }])[0].liveSessionId, 'new');
+});
+
 test('busy with only background work left reads idle once the turn ended', (t) => {
   const home = mkdtempSync(join(tmpdir(), 'ccdeck-agents-'));
   const prevHome = process.env.HOME;
