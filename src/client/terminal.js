@@ -71,7 +71,7 @@ document.body.innerHTML = `
     <main id="main">
       <div class="term-bar">
         <button id="sb-toggle" class="icon" title="Show or hide the Deep Sessions sidebar">Sessions<span id="sb-badge" class="sb-badge" style="display:none"></span></button>
-        <a href="/">Dashboard</a>
+        <a id="tb-dash" href="/">Dashboard</a>
         <h1 class="title" id="title">${esc(currentSession || 'session')}</h1>
         <button id="main-btn" class="burn-pill" style="display:none">Back to main</button>
         <span id="cont-btns"></span>
@@ -83,6 +83,15 @@ document.body.innerHTML = `
         <button id="reload-btn" class="icon" title="Reload app">Reload</button>
         <button id="scroll-toggle" class="icon" title="Scroll mode. tmux keeps full history; Fast scrolls locally and smoothly."></button>
         <span class="status" id="status" role="status"></span>
+        <button id="opts-btn" class="icon opts-btn" title="More options" aria-haspopup="true" aria-expanded="false">More</button>
+        <div class="opts-menu" id="opts-menu">
+          <button data-target="tb-dash">Dashboard</button>
+          <button data-target="upload-btn">Upload files</button>
+          <button data-target="scroll-toggle" id="opts-scroll">Scroll mode</button>
+          <button data-target="tb-theme">Light or dark mode</button>
+          <button data-target="reload-btn">Reload app</button>
+          <div class="opts-size"><span>Text size</span><button data-font="-1" aria-label="Smaller text">A−</button><button data-font="1" aria-label="Larger text">A+</button></div>
+        </div>
       </div>
       <div id="terminal"></div>
       <div class="keybar" id="keybar"></div>
@@ -174,7 +183,8 @@ function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 
 const TERM_OPTS = {
   fontFamily: "'JetBrains Mono','SF Mono','Fira Code','Symbols Nerd Font Mono',ui-monospace,monospace",
-  fontSize: isMobile ? 12 : 13, lineHeight: 1.0, cursorBlink: true, scrollback: 10000, allowProposedApi: true,
+  fontSize: +localStorage.getItem('ccdeck.fontSize') || 13, lineHeight: 1.0, // phones change size in the More menu
+  cursorBlink: true, scrollback: 10000, allowProposedApi: true,
   theme: {
     // FridayOS dark palette; the terminal stays black in light mode too.
     background: '#000000', foreground: '#ffffff', cursor: '#ffffff', selectionBackground: '#333333',
@@ -600,6 +610,27 @@ document.getElementById('sb-backdrop').addEventListener('click', () => {
 document.getElementById('sb-new').addEventListener('click', openNewModal);
 document.getElementById('sb-resume').addEventListener('click', openResumeModal);
 document.getElementById('reload-btn').addEventListener('click', () => applyUpdate(pendingWorker));
+// Phone "More" menu: items click the (phone-hidden) bar buttons, so there's one set of handlers.
+const optsBtn = document.getElementById('opts-btn'), optsMenu = document.getElementById('opts-menu');
+const closeOpts = () => { optsMenu.classList.remove('open'); optsBtn.setAttribute('aria-expanded', 'false'); };
+optsMenu.querySelectorAll('button[data-target]').forEach((b) =>
+  b.addEventListener('click', () => { closeOpts(); document.getElementById(b.dataset.target)?.click(); }));
+optsMenu.querySelectorAll('button[data-font]').forEach((b) => b.addEventListener('click', () => {
+  const n = Math.min(20, Math.max(9, TERM_OPTS.fontSize + +b.dataset.font));
+  TERM_OPTS.fontSize = n; localStorage.setItem('ccdeck.fontSize', n);
+  for (const p of panes.values()) p.term.options.fontSize = n;
+  fitAll();
+}));
+optsBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  document.getElementById('opts-scroll').textContent = `Scroll mode: ${scrollBtn.textContent}`;
+  const open = optsMenu.classList.toggle('open');
+  optsBtn.setAttribute('aria-expanded', String(open));
+  if (open) {
+    const close = (ev) => { if (optsMenu.contains(ev.target)) return; closeOpts(); document.removeEventListener('click', close); };
+    setTimeout(() => document.addEventListener('click', close), 0);
+  }
+});
 // Same flip as the dashboard's; the terminal itself stays black either way.
 document.getElementById('tb-theme').addEventListener('click', () => {
   const el = document.documentElement;
@@ -959,7 +990,8 @@ document.getElementById('upload-btn').addEventListener('click', (e) => {
   m.className = 'upload-menu';
   const desktop = !matchMedia('(max-width: 700px)').matches; // iOS can't pick folders
   m.innerHTML = `<button data-attach="1" title="Upload it and put its path in your next prompt">Attach to prompt…</button><button data-folder="0">Files…</button>${desktop ? '<button data-folder="1">Folder…</button>' : ''}`;
-  const r = e.currentTarget.getBoundingClientRect();
+  const btn = e.currentTarget.offsetParent ? e.currentTarget : document.getElementById('opts-btn'); // on phones it lives in More
+  const r = btn.getBoundingClientRect();
   m.style.top = `${r.bottom + 4}px`;
   m.style.right = `${Math.max(8, window.innerWidth - r.right)}px`;
   document.body.appendChild(m);

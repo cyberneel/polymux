@@ -319,6 +319,9 @@ select { font-family: inherit; background: var(--bg); border: 1px solid var(--li
 .opts-menu.open { display: flex; }
 .opts-menu button { width: 100%; text-align: left; white-space: nowrap; padding: 11px 12px; background: none; border: 0; color: var(--fg);font-size: 14px; cursor: pointer; }
 .opts-menu button:hover { background: var(--surface); }
+.opts-size { display: flex; align-items: center; gap: 6px; padding: 4px 4px 4px 12px; font-size: 14px; color: var(--muted); border-top: 1px solid var(--hair); margin-top: 2px; }
+.opts-size span { flex: 1; }
+.opts-menu .opts-size button { width: auto; min-width: 44px; min-height: 40px; text-align: center; font-family: var(--mono); border: 1px solid var(--line); border-radius: var(--r-sm); }
 .help-modal { width: min(760px, 94vw); max-height: 88vh; display: flex; flex-direction: column; padding: 0; }
 .help-head { display: flex; align-items: center; justify-content: space-between; padding: 18px 22px 10px; }
 .help-head h2 { margin: 0; }
@@ -589,8 +592,11 @@ body:has(#update-toast) #update-howto { bottom: 88px; } /* both update notices: 
   #new-btn { padding: 8px 12px; white-space: nowrap; font-size: 16px; line-height: 1; }
   .wrap { padding: 16px; }
   .stats { margin-bottom: 16px; }
-  .tile { padding: 12px 14px; }
-  .tile-val { font-size: 22px; }
+  /* the five counts sit in one short row so the sessions start near the top */
+  .stats { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .tile { padding: 8px 6px; }
+  .tile-val { font-size: 17px; }
+  .tile-label { font-size: 10.5px; line-height: 1.2; }
   .subbar { flex-wrap: wrap; }
   .search { flex-basis: 100%; }
   .grid { grid-template-columns: 1fr; }
@@ -618,6 +624,9 @@ body:has(#update-toast) #update-howto { bottom: 88px; } /* both update notices: 
 
   .term-bar { padding-top: max(8px, env(safe-area-inset-top)); height: auto; min-height: 44px; gap: 10px; }
   .ipad-app .term-bar { padding-left: var(--wc-left); } /* the sidebar is a drawer here, so the bar is always leftmost */
+  .term-bar { position: relative; }
+  /* Dashboard, Upload, scroll mode and theme move into the More menu so the title fits */
+  #tb-dash, #upload-btn, #tb-theme, #scroll-toggle { display: none; }
   .term-bar .status { display: none; }
   .term-bar .status.connecting, .term-bar .status.closed { display: inline; }
 
