@@ -188,10 +188,15 @@ let hubAt = '', ctx = {};
 export function toHub(msg) { if (!hubAt) return false; parent.postMessage(msg, hubAt); return true; }
 // task-842: the Friday thread this page is about ({conv}, the open session's; {} for none), so the hub's ⌥A opens it.
 export function hubCtx(c) { if (JSON.stringify(c) === JSON.stringify(ctx)) return; ctx = c; toHub({ hub: 'ctx', ...ctx }); }
+// ux-audit-2 W08: the page this tab is on, so the workspace's tab title and reload follow the open session.
+export function hubWhere() { toHub({ hub: 'where', title: document.title, url: location.href }); }
 if (parent !== window) addEventListener('message', (e) => {
   const d = e.source === parent && e.data;
   if (!d) return;
-  if (d.hub === 'hello') { hubAt = e.origin; toHub({ hub: 'ctx', ...ctx }); }
+  if (d.hub === 'hello') {
+    hubAt = e.origin; toHub({ hub: 'ctx', ...ctx }); hubWhere();
+    document.documentElement.setAttribute('data-inhub', ''); // the workspace owns sign-out and light/dark (styles.css)
+  }
   if (e.origin !== hubAt) return;
   if (d.hub === 'screen?') parent.postMessage({ hub: 'screen', items: screenList() }, hubAt);
   else if (d.hub === 'draw') drawSteps(d);

@@ -130,6 +130,10 @@ input, textarea {
 .menu-btn { display: none; } /* hamburger — mobile only (see media query) */
 /* Inside the FridayOS hub on a wide screen, the hub's rail has the tabs (dashboard.js hubNav). */
 html[data-hubnav] .toggle.tabs, html[data-hubnav] .menu-btn { display: none; }
+/* ...and New is on that rail too; light/dark comes from Friday's look and sign-out is the workspace's (ux-audit-2 W04). */
+html[data-hubnav] #new-btn,
+html[data-inhub] :is(#theme-btn, #look-btn, #logout-btn, #tb-theme),
+html[data-inhub] .opts-menu :is([data-target=theme-btn], [data-target=look-btn], [data-target=logout-btn], [data-target=tb-theme]) { display: none; }
 /* Tabs: text, with a 2px fg underline on the active one. */
 .toggle { display: flex; gap: 2px; }
 .toggle button { border: none; border-radius: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); }
