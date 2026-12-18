@@ -189,8 +189,9 @@ function isLive(s) {
 let hubSent = -1;
 function hubBadge(force) {
   if (parent === window || (!sessionsLoaded && !force)) return;
-  const n = sessions.filter((s) => statusOf(s).cls === 'attn').length;
-  if (n !== hubSent || force) parent.postMessage({ hub: 'badge', n }, '*');
+  // Only sessions waiting on you: an exited or out-of-usage one isn't asking for anything (ux-audit-2 W06).
+  const n = sessions.filter((s) => s.waitingFor && !s.exited && !s.outOfUsage).length;
+  if (n !== hubSent || force) parent.postMessage({ hub: 'badge', n, what: 'waiting for you' }, '*');
   hubSent = n;
 }
 // ...and on a wide screen the hub's rail takes the tabs and New (task-819); the topbar drops its own (styles.css).

@@ -193,7 +193,8 @@ export function openHelp() {
 export function maybeShowIntro({ cfg, api } = {}) {
   let seen = false;
   try { seen = localStorage.getItem(INTRO_KEY) === '1'; } catch { /* private mode */ }
-  if (seen) return;
+  // Inside the FridayOS workspace the one welcome is Friday's (ux-audit-2 W05); help stays a click away.
+  if (seen || parent !== window) return;
   const publik = api && cfg?.providers?.some((p) => p.gate === 'setup');
   const bg = document.createElement('div');
   bg.className = 'modal-bg';
