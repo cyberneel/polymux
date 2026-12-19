@@ -205,7 +205,7 @@ const HUB_ICON = {
 function hubNav() {
   if (!hubAt || !document.documentElement.hasAttribute('data-hubnav')) return;
   const items = [...app.querySelectorAll('.tabs button[data-tab]')]
-    .map((b) => ({ id: b.dataset.tab, label: b.textContent, on: b.dataset.tab === tab }))
+    .map((b) => ({ id: b.dataset.tab, label: b.textContent, on: b.dataset.tab === tab, more: b.dataset.tab === 'usage' || b.dataset.tab === 'files' })) // phone: in the hub's More
     .concat({ id: 'new', label: 'New Deep Session', on: false })
     .map((it) => ({ ...it, icon: `<svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${HUB_ICON[it.id]}"/></svg>` }));
   const s = JSON.stringify(items);
