@@ -110,7 +110,12 @@ struct WebDeck: UIViewRepresentable {
                 await signInAgain(wv)
                 return .cancel
             }
-            if u.host != base?.host { _ = await UIApplication.shared.open(u); return .cancel }   // Account and other links → Safari
+            if u.host != base?.host {   // Account and other links → Safari
+                // A Friday thread ("Reports to") opens in the Friday app when it's installed (L07).
+                if let f = u.fragment, f.hasPrefix("/t/"), let app = URL(string: "friday://thread/" + f.dropFirst(3)),
+                   await UIApplication.shared.open(app) { return .cancel }
+                _ = await UIApplication.shared.open(u); return .cancel
+            }
             return .allow
         }
 
