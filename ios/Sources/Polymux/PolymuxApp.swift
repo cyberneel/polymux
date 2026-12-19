@@ -18,6 +18,10 @@ struct PolymuxApp: App {
             .font(.sans(.body))
             .tint(.plum)
             .onOpenURL { deck.go($0) }   // widgets
+            // A QR scan in Friday or indrajaal can sign this app in too (launch and every return).
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                Task { await deck.takeHandOff() }
+            }
         }
     }
 }
@@ -47,6 +51,14 @@ struct Destination: Equatable {
             WidgetCenter.shared.reloadAllTimelines()
             return nil
         } catch { return error.localizedDescription }
+    }
+
+    // Signed out, and a scan in Friday or indrajaal left a sign-in for Polymux (FridayOSPair): use it.
+    func takeHandOff() async {
+        guard creds == nil, let c = FridayOSPair.take("ccdeck") else { return }
+        if let why = await connect(Credentials(baseURL: c.url, password: c.password)) {
+            signedOutBecause = "Couldn't sign in to \(c.url) from the QR code: \(why)"
+        }
     }
 
     // Notifications when a session needs you, and the badge. iOS asks once; registering is harmless

@@ -125,7 +125,7 @@ await app.register(fastifyStatic, {
 // fetches before login).
 const PUBLIC_PATHS = new Set([
   '/healthz', // unauthenticated liveness (hosted rollout health poll)
-  '/login.html', '/login.css', '/api/login', '/api/login/sso', '/favicon.ico', '/sw.js',
+  '/login.html', '/login.css', '/api/login', '/api/login/sso', '/api/pair', '/favicon.ico', '/sw.js',
   '/manifest.webmanifest', '/icon-180.png', '/icon-192.png', '/icon-512.png',
   '/mcp', // MCP endpoint does its own bearer/OAuth auth (below)
   '/api/turn-hook', // CLI turn hooks (telemetry) — shared-key auth (below)
@@ -312,6 +312,13 @@ app.get('/api/login/sso', async () => {
   try {
     return { url: config.accountUrl ? `${new URL(config.accountUrl).origin}/api/tenant/sso/open?app=ccdeck` : null };
   } catch { return { url: null }; }
+});
+
+// Phone sign-in by QR (systems /account): the app trades the QR's short-lived SSO token for the
+// password it then logs in with, as Friday's and indrajaal's /api/pair do.
+app.post('/api/pair', async (req, reply) => {
+  if (!(await redeemSsoToken(req.body?.sso))) return reply.code(401).send({ ok: false });
+  return { ok: true, password: config.password };
 });
 
 app.post('/api/logout', async (req, reply) => {

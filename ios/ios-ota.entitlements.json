@@ -1,3 +1,6 @@
 {
-  "keychain-access-groups": ["$(AppIdentifierPrefix)com.cyberneel.polymux"]
+  "keychain-access-groups": [
+    "$(AppIdentifierPrefix)com.cyberneel.polymux",
+    "$(AppIdentifierPrefix)com.cyberneel.fridayos"
+  ]
 }
