@@ -44,7 +44,16 @@ if (parent !== window) addEventListener('message', (e) => {
   Object.values(M).concat('--look-accent').forEach((v) => S.removeProperty(v));
   if (c && Object.keys(M).every((k) => /^#[0-9a-f]{6}$/i.test(c[k]))) for (const k in M) S.setProperty(M[k], c[k]);
   if (S.getPropertyValue('--accent')) S.setProperty('--look-accent', c.accent); // Bold's black top bar too
+  // In the workspace Friday's style wins for this page (the saved pick stays), and its text size and motion follow (A04/A05).
+  if (d.style === 'bold') delete el.dataset.look; else if (d.style === 'soft') el.dataset.look = 'soft';
+  paintAccess(d.access);
 });
+// Friday's text size and motion (A04). Polymux sizes in px, so zoom scales the page; "none" stops movement.
+function paintAccess(a) {
+  const el = document.documentElement, k = Number(a?.scale);
+  el.style.zoom = k >= 0.85 && k <= 2 && k !== 1 ? String(k) : '';
+  if (a?.motion === 'none') el.dataset.motion = 'none'; else delete el.dataset.motion;
+}
 // Bold or Soft (FridayOS theme pack): the server keeps the pick so it follows the user across devices, and
 // ccdeck.look mirrors it for the page heads, which set data-look before paint.
 // ponytail: only the dashboard syncs from the server; a terminal page opened first on a new device shows
@@ -1045,6 +1054,7 @@ const signedIn = gateAtStart(api); // Sign in with publik, over the deck, while 
   try { cfg = await api('/api/config'); } catch { /* defaults */ }
   if (cfg.look) applyLook(cfg.look);
   if ('ownLook' in cfg) paintOwn(cfg.ownLook);
+  if (parent === window && 'ownAccess' in cfg) paintAccess(cfg.ownAccess);
   render(); // Active shows a skeleton until the first refresh lands
   loadSteps(() => { if (!sessionsLoaded && tab === 'active') renderBody(); });
   refreshHistory(); // populate the "Past sessions" stat + history tab data

@@ -650,6 +650,8 @@ body:has(#update-toast) #update-howto { bottom: 88px; } /* both update notices: 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+/* Friday's Motion: None (A04) does the same. */
+html[data-motion=none] *, html[data-motion=none] *::before, html[data-motion=none] *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 
 /* ===================== session graph viewer ===================== */
 .graph-modal { width: min(1100px, 95vw); max-height: 88vh; padding: 0; display: flex; flex-direction: column; overflow: hidden; }

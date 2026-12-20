@@ -255,7 +255,7 @@ app.post('/api/creds/sync', async (req, reply) => {
   await setFridayLink(req.body?.friday).catch(() => {});
   // The user's own Friday palette (task-832), or null on a preset: the pages paint it outside the hub.
   if (req.body?.look?.v === 1) {
-    const t = JSON.stringify(req.body.look.colors ?? null);
+    const t = JSON.stringify({ colors: req.body.look.colors ?? null, access: req.body.look.access ?? null });
     if (t !== await readFile(OWN_LOOK, 'utf8').catch(() => '')) await mkdir(dirname(OWN_LOOK), { recursive: true }).then(() => writeFile(OWN_LOOK, t)).catch(() => {});
   }
   for (const rel of Array.isArray(req.body?.remove) ? req.body.remove : []) {
@@ -893,7 +893,8 @@ app.post('/api/fs', async (req, reply) => {
 });
 
 app.get('/api/config', async () => {
-  return { look: await readLook(), ownLook: await readFile(OWN_LOOK, 'utf8').then(JSON.parse, () => null), roots: config.roots, launchCommand: config.launchCommand, home: process.env.HOME || '', providers: await Promise.all((await availableProviders()).map(async (p) => ({ ...p, signin: await signin(p.kind) }))), account_url: config.accountUrl };
+  const own = await readFile(OWN_LOOK, 'utf8').then(JSON.parse, () => null); // { colors, access }; before A04 the bare colours
+  return { look: await readLook(), ownLook: own && 'colors' in own ? own.colors : own, ownAccess: own?.access ?? null, roots: config.roots, launchCommand: config.launchCommand, home: process.env.HOME || '', providers: await Promise.all((await availableProviders()).map(async (p) => ({ ...p, signin: await signin(p.kind) }))), account_url: config.accountUrl };
 });
 
 // Build version = the client bundle's mtime. The UI polls this and offers a
