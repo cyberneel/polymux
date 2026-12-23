@@ -123,11 +123,14 @@ function assignCli(s) {
   Object.assign(s, { liveSessionId: t?.id || null, claudeStatus: t ? (busy ? 'busy' : 'idle') : null, waitingFor: null, background: false, transcript: t?.file || null, outOfUsage: out || null });
 }
 // The deck status Friday sees (list_sessions, reach-emit).
+// waiting_input is the one rule for "needs you" (ux-audit-3 S10). matchAgents clears waitingFor on a
+// session it doesn't hold for, so the workspace badge, the phone's count and the push, which each
+// read one or the other, can't disagree. A prompt wins over busy, as the tile has always shown it.
 export function deckStatus(s) {
   const claudeAlive = s.paneCommand === 'claude' || !!s.liveSessionId;
   return !claudeAlive ? 'done'
+    : s.waitingFor && !s.exited && !s.outOfUsage ? 'waiting_input'
     : s.claudeStatus === 'busy' && !s.background ? 'running'
-    : s.waitingFor ? 'waiting_input'
     : 'idle';
 }
 
@@ -206,5 +209,6 @@ export function matchAgents(sessions, all) {
     if (cands.length === 1) { used.add(cands[0]); assign(s, cands[0]); }
     else assign(s, null); // ambiguous or none → don't guess; keep the Polymux label
   }
+  for (const s of sessions) if (s.waitingFor && deckStatus(s) !== 'waiting_input') s.waitingFor = null;
   return sessions;
 }

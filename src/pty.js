@@ -1,7 +1,7 @@
 import { connect } from 'node:net';
 import pkg from 'node-pty';
 import { isRequestAuthed } from './auth.js';
-import { isManagedName, setMouse, resizeWindow, sessionExists, nvimSocket, TMUX_ARGS } from './tmux.js';
+import { isManagedName, setMouse, resizeWindow, sessionExists, nvimSocket, TMUX_ARGS, offScreen } from './tmux.js';
 import { resolveRemote, isRemoteSessionName, SSH_OPTS } from './remote.js';
 
 const { spawn } = pkg;
@@ -107,6 +107,14 @@ export function attachHandler(socket, req) {
 
   pty.onData(send);
 
+  // A page says which of its panes are on screen (resize's `active`); a client that never says is.
+  const onScreen = (yes) => {
+    if (remote) return;
+    const set = offScreen.get(session) || new Set();
+    if (yes) set.delete(pty.pid); else set.add(pty.pid);
+    if (set.size) offScreen.set(session, set); else offScreen.delete(session);
+  };
+
   pty.onExit(async () => {
     // A tmux session that no longer exists gets its own code so the client stops reconnecting.
     const gone = !remote && !(await sessionExists(session));
@@ -123,6 +131,7 @@ export function attachHandler(socket, req) {
           curCols = clampInt(obj.cols, curCols, 20, 500);
           curRows = clampInt(obj.rows, curRows, 5, 300);
           pty.resize(curCols, curRows); // size THIS client's terminal (render correctly)
+          if (typeof obj.active === 'boolean') onScreen(obj.active);
           // A passive resize only drives the SHARED window if this device already
           // owns it (or nobody does) — otherwise the non-active device would fight
           // the active one on every viewport twitch. Real interaction takes over
@@ -149,6 +158,7 @@ export function attachHandler(socket, req) {
   const stopBeat = heartbeat(socket);
   const cleanup = () => {
     stopBeat();
+    onScreen(true); // forget it
     if (sessionOwner.get(session) === socket) sessionOwner.delete(session);
     try {
       pty.kill(); // Detaches the tmux client; the session keeps running.

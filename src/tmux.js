@@ -141,7 +141,7 @@ export async function listSessions() {
     if (!isManagedName(name)) continue;
     sessions.push({
       name,
-      attached: attached === '1' || Number(attached) > 0,
+      attached: Number(attached) - (offScreen.get(name)?.size || 0) > 0, // someone has it on screen
       // tmux activity/created are epoch seconds.
       lastActivity: Number(activity) * 1000 || null,
       created: Number(created) * 1000 || null,
@@ -664,9 +664,15 @@ export async function capturePane(name, lines = 24) {
 // clients, and tmux bumps client_activity on their keys and attach, not on output.
 export async function lastTyped(name) {
   assertManaged(name);
-  const out = await tmux(['list-clients', '-t', name, '-F', '#{client_activity}']).catch(() => '');
-  return Math.max(0, ...out.split('\n').map(Number).filter(Boolean)) * 1000;
+  const out = await tmux(['list-clients', '-t', name, '-F', '#{client_pid} #{client_activity}']).catch(() => '');
+  const off = offScreen.get(name);
+  return Math.max(0, ...out.split('\n').map((l) => l.split(' ').map(Number)).filter(([pid, at]) => at && !off?.has(pid)).map(([, at]) => at)) * 1000;
 }
+
+// The tmux clients (by pid) a terminal page keeps attached off screen: its warm panes, there so a
+// switch is instant. Nobody is looking at those, so `attached` and lastTyped leave them out; counted
+// as watched, a session waiting on you stayed quiet in Friday and on the phone (ux-audit-3 S10).
+export const offScreen = new Map(); // session name -> Set of client pids (pty.js keeps it)
 
 // Create a new subdirectory `name` under `parent` (for the new-session picker).
 // `parent` must already exist under an allowed root; `name` must be a single,

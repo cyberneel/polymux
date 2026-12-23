@@ -208,8 +208,9 @@ function isLive(s) {
 let hubSent = -1;
 function hubBadge(force) {
   if (parent === window || (!sessionsLoaded && !force)) return;
-  // Only sessions waiting on you: an exited or out-of-usage one isn't asking for anything (ux-audit-2 W06).
-  const n = sessions.filter((s) => s.waitingFor && !s.exited && !s.outOfUsage).length;
+  // Only sessions waiting on you. The server decides which those are (deckStatus in agents.js), so this
+  // count, the phone's and the push agree; the terminal page sends the same number while it is framed.
+  const n = sessions.filter((s) => s.waitingFor).length;
   if (n !== hubSent || force) parent.postMessage({ hub: 'badge', n, what: 'waiting for you' }, '*');
   hubSent = n;
 }

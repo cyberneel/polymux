@@ -1053,10 +1053,15 @@ function mruOrderedExisting() {
   return [...inMru, ...sessions.map((s) => s.name).filter((n) => !inMru.includes(n))];
 }
 
+let hubWaiting = -1;
 async function refreshSessions() {
   try {
     const { sessions: list } = await api('/api/sessions');
     sessions = list.concat(remoteCache); // remote sessions ride along (inert in the status logic below)
+    // The workspace badge keeps counting while a session is the framed page (ux-audit-3 S10). Same
+    // count as the dashboard's; not recorded as sent until the workspace has said hello.
+    const waiting = list.filter((s) => s.waitingFor).length;
+    if (waiting !== hubWaiting && toHub({ hub: 'badge', n: waiting, what: 'waiting for you' })) hubWaiting = waiting;
     // Flag a session for attention when it's blocked on you (waitingFor) or it
     // just finished (busy -> idle). Clear when it resumes working. Current session
     // is never flagged (you're looking at it). Background output alone doesn't flag.
