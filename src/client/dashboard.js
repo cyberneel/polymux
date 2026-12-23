@@ -77,6 +77,16 @@ function paintOwn(c) {
   s ??= document.head.appendChild(Object.assign(document.createElement('style'), { id: 'own-look' }));
   s.textContent = css;
 }
+// Friday's look for this page, from the config at load and from every session poll after.
+let ownSeen;
+function followOwn(r) {
+  if (!('ownLook' in r)) return; // a server from before it sent this
+  const k = JSON.stringify([r.ownLook, r.ownAccess]);
+  if (k === ownSeen) return;
+  ownSeen = k;
+  paintOwn(r.ownLook);
+  if (parent === window) paintAccess(r.ownAccess);
+}
 let view = localStorage.getItem('ccdeck.view') || 'grid'; // grid | list | group
 let tab = localStorage.getItem('ccdeck.tab') || 'active'; // active | history | usage
 let query = '';
@@ -686,7 +696,9 @@ function loadPreviews(list) {
 
 async function refresh() {
   try {
-    const { sessions: list, queued = [], max = 0 } = await api('/api/sessions');
+    const got = await api('/api/sessions');
+    const { sessions: list, queued = [], max = 0 } = got;
+    followOwn(got);
     sessions = list;
     waiting = { queued, max };
     sessionsLoaded = true;
@@ -1053,8 +1065,7 @@ const signedIn = gateAtStart(api); // Sign in with publik, over the deck, while 
 (async () => {
   try { cfg = await api('/api/config'); } catch { /* defaults */ }
   if (cfg.look) applyLook(cfg.look);
-  if ('ownLook' in cfg) paintOwn(cfg.ownLook);
-  if (parent === window && 'ownAccess' in cfg) paintAccess(cfg.ownAccess);
+  followOwn(cfg);
   render(); // Active shows a skeleton until the first refresh lands
   loadSteps(() => { if (!sessionsLoaded && tab === 'active') renderBody(); });
   refreshHistory(); // populate the "Past sessions" stat + history tab data

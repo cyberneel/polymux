@@ -335,7 +335,8 @@ app.get('/api/sessions', async () => {
     const mine = links.filter((l) => ids.includes(l.session_id) || l.name === s.name);
     s.fridayThreads = [...new Map(mine.map((l) => [l.conversation_id, { title: l.title, url: l.url }])).values()];
   }
-  return { sessions, queued: queued(), max: config.maxSessions };
+  // The look rides this poll, so an open page follows Friday without a reload.
+  return { sessions, queued: queued(), max: config.maxSessions, ...(await ownLook()) };
 });
 
 // tmux sessions on other tailnet hosts (POLYMUX_REMOTE_HOSTS), listed over SSH.
@@ -892,9 +893,12 @@ app.post('/api/fs', async (req, reply) => {
   }
 });
 
-app.get('/api/config', async () => {
+async function ownLook() {
   const own = await readFile(OWN_LOOK, 'utf8').then(JSON.parse, () => null); // { colors, access }; before A04 the bare colours
-  return { look: await readLook(), ownLook: own && 'colors' in own ? own.colors : own, ownAccess: own?.access ?? null, roots: config.roots, launchCommand: config.launchCommand, home: process.env.HOME || '', providers: await Promise.all((await availableProviders()).map(async (p) => ({ ...p, signin: await signin(p.kind) }))), account_url: config.accountUrl };
+  return { ownLook: own && 'colors' in own ? own.colors : own, ownAccess: own?.access ?? null };
+}
+app.get('/api/config', async () => {
+  return { look: await readLook(), ...(await ownLook()), roots: config.roots, launchCommand: config.launchCommand, home: process.env.HOME || '', providers: await Promise.all((await availableProviders()).map(async (p) => ({ ...p, signin: await signin(p.kind) }))), account_url: config.accountUrl };
 });
 
 // Build version = the client bundle's mtime. The UI polls this and offers a
