@@ -541,9 +541,11 @@ async function sendLaunch(name, provider, launch, browser) {
     ? `POLYMUX_RO='${config.mcpTokenReadonly.replace(/'/g, "'\\''")}' ` : '';
   // Its own name, sent as a header by the session's MCP config (providers/claude.js).
   // launchEnv: provider env (Publik points the CLI at the deck's /publik route).
+  // MCP_TIMEOUT: Claude Code gives a tool server 30 s to connect and never retries; a boot that
+  // restores every session at once needs longer. The other CLIs ignore it.
   // Once the CLI quits, the pane's own tmux client marks the session (@ccdeck_exit): the boot
   // retries a launch that failed, and the UI offers Relaunch. `;` works in bash, zsh and fish.
-  const line = `${roEnv}${provider.launchEnv?.(name) || ''}POLYMUX_SESSION='${name}' COLORTERM=truecolor ${launch}; tmux set-option @ccdeck_exit 1`;
+  const line = `${roEnv}${provider.launchEnv?.(name) || ''}POLYMUX_SESSION='${name}' COLORTERM=truecolor MCP_TIMEOUT=120000 ${launch}; tmux set-option @ccdeck_exit 1`;
   await tmux(['set-option', '-t', name, '-u', '@ccdeck_exit']).catch(() => {});
   await tmux(['send-keys', '-t', name, line, 'Enter']);
   return line;

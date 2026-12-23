@@ -4,7 +4,7 @@
 import { mkdir } from 'node:fs/promises';
 import { writeAtomic } from '../atomic.js';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import { config } from '../config.js';
 import { enabled as turnTelemetry, hookCurl } from '../turn-telemetry.js';
@@ -22,6 +22,11 @@ const TOKEN_PATH = join(process.env.HOME || homedir(), '.claude', '.oauth-token'
 // owner box `npm i -g` it) and still auto-installs via npx on a bare self-host — so
 // it's fast where we control the env and never breaks where we don't. Bump to update.
 const CHROME_MCP = 'chrome-devtools-mcp@1.9.0';
+// Where `npm i -g` puts it: next to node. Run from there it answers in 1.4 s instead of 5.6 s
+// through npx, and leaves no npm process resident per session. A bare self-host has no such
+// file and keeps npx. On 2026-12-11 a boot restored 19 sessions at once and 17 of them lost
+// the browser for good: npx missed Claude Code's 30 s connect limit, which is never retried.
+const CHROME_BIN = join(dirname(process.execPath), 'chrome-devtools-mcp');
 const SESSION_NUDGE = "You are one of several Polymux sessions the user runs in parallel. Before substantial work you may use the Polymux tools (search_sessions, get_session_context) to check whether related work already lives in another session; if a request clearly belongs to a different session, prefer leaving a handoff note (save_session_summary) over duplicating it here. Coordinate ASYNCHRONOUSLY: when your work affects ANOTHER session, leave ONE batched save_session_summary note on THAT session at the end of the task rather than exchanging live back-and-forth messages with other sessions — never note your own session (your transcript already has it; a self-note is just a redundant copy) — live cross-session chatter makes each side re-read its entire context on every message and burns tokens fast, so reserve it for something genuinely urgent. You cannot start or drive other sessions yourself. When the user asks about notes or updates sent to this session, call pending_notes with no session_id: it returns them and marks them read.";
 const BROWSER_NUDGE = "You can drive a shared, already-logged-in Chrome via the chrome-* tools — it is SHARED with other Polymux sessions and with Friday, so coordinate through Polymux's broker: call browser_tabs to see what is open and who has each tab; do your work in your OWN tab (chrome new_page, navigate it, then browser_claim it with a short note); NEVER navigate, click, or close a tab you did not open (those hold other agents' logged-in work); when finished, close your tab (chrome close_page) and browser_release it.";
 
@@ -71,7 +76,8 @@ export const claude = {
       try { await ensureDir(); await writeAtomic(SESSION_MCP_PATH, JSON.stringify(cfg)); flags += ` --mcp-config ${SESSION_MCP_PATH}`; nudges.push(SESSION_NUDGE); } catch { /* skip Polymux MCP */ }
     }
     if (config.sessionBrowser || browser) {
-      const cfg = { mcpServers: { chrome: { command: 'npx', args: [CHROME_MCP, '--browser-url', config.browserCdp] } } };
+      const run = existsSync(CHROME_BIN) ? [process.execPath, CHROME_BIN] : ['npx', CHROME_MCP];
+      const cfg = { mcpServers: { chrome: { command: run[0], args: [...run.slice(1), '--browser-url', config.browserCdp] } } };
       try { await ensureDir(); await writeAtomic(BROWSER_MCP_PATH, JSON.stringify(cfg)); flags += ` --mcp-config ${BROWSER_MCP_PATH}`; if (config.sessionMcp) nudges.push(BROWSER_NUDGE); } catch { /* skip browser */ }
     }
     if (turnTelemetry()) {
