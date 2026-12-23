@@ -388,6 +388,23 @@ export function menuOptions(screen) {
   return out;
 }
 
+// The menu a Codex or agy session is showing right now, [] if none. For "needs you" (agents.js
+// screenWaits), where a wrong yes is a push to the phone, so it is stricter than openMenu: one
+// highlighted row, and the menu is the bottom of the screen: at most four lines under its last
+// option, one of them the CLI's own key hint ("enter to …"), none a composer row. An echoed
+// "› 1. …" message has the working line and the composer under it; a quoted list marks every row.
+// ponytail: the hint wording is from the Codex 0.151 and agy 1.2.17 screens in test/relay.test.js.
+// A CLI that rewords it reads as running again, as it did before. Upgrade: an approval event in
+// their logs, which neither writes today.
+export function liveMenu(screen) {
+  const opts = menuOptions(screen);
+  if (opts.length < 2 || opts.filter((o) => o.sel).length !== 1) return [];
+  const lines = String(screen).split('\n');
+  const last = lines.findLastIndex((l) => new RegExp(`^\\s*([❯›>]\\s*)?${opts.length}\\.\\s`).test(l));
+  const below = lines.slice(last + 1).map((l) => l.trim()).filter(Boolean);
+  return below.length <= 4 && below.some((l) => /\benter\b/i.test(l)) && !below.some((l) => /^[❯›>]/.test(l)) ? opts : [];
+}
+
 // The prompt a menu belongs to, for Friday's "needs your input" notice: up to 8 lines above
 // the options (back to the dialog's top rule: the command, the question), then the options.
 // '' when no menu is up.
@@ -401,7 +418,8 @@ export function promptText(screen) {
   return [...lines.slice(top, at).filter(Boolean), ...opts.map((o) => `${o.n}. ${o.label}`)].join('\n');
 }
 
-// Claude says whether it's waiting on the user; Codex and agy say nothing (null).
+// Claude says whether it's waiting on the user; Codex and agy say nothing (null). Their waitingFor
+// is a label read off this same screen (agents.js screenWaits), so here the screen stays the judge.
 export const waitState = (s) => (runsClaude(s.kind) ? !!s.waitingFor : null);
 
 // The menu a session is showing, [] if none. With no waiting state (Codex, agy) a numbered

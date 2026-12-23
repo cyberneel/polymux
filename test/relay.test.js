@@ -7,7 +7,8 @@ import { join } from 'node:path';
 
 // A private tmux server, so nothing lands on the real Polymux socket.
 process.env.POLYMUX_TMUX_SOCKET = `ccdeck-test-${process.pid}`;
-const { relayText, answerPrompt, openMenu, unsent } = await import('../src/tmux.js');
+const { relayText, answerPrompt, openMenu, unsent, liveMenu } = await import('../src/tmux.js');
+const { screenWaits, deckStatus } = await import('../src/agents.js');
 const tmux = (...a) => execFileSync('tmux', ['-L', process.env.POLYMUX_TMUX_SOCKET, ...a], { stdio: 'pipe' });
 const dir = mkdtempSync(join(tmpdir(), 'ccdeck-relay-'));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -169,3 +170,23 @@ for (const keys of ['emacs', 'vi']) {
 }
 
 test.after(() => { try { tmux('kill-server'); } catch {} });
+
+// "Needs you" for Codex and agy: neither logs an approval request, so it is read off the screen.
+test('liveMenu: the CLI\'s own menu counts, an echoed list or a quoted one does not', () => {
+  for (const s of [codexApproval, codexPicker, agyQ(1, 'Which?', 'A', 'B')]) assert.ok(liveMenu(s.join('\n')).length >= 2, s[0]);
+  const echoed = ['› 1. Fix the tests', '  2. Update the docs', '• Working (3s • esc to interrupt)', '› Ask Codex to do anything', '  enter to send'];
+  const quoted = ['> 1. first', '> 2. second', 'press enter to continue'];
+  for (const s of [echoed, quoted, claudePerm]) assert.deepEqual(liveMenu(s.join('\n')), [], s[0]);
+});
+
+test('a busy Codex session showing an approval needs you; idle it does not, and nothing is typed', async (t) => {
+  const p = await pane(t, [codexApproval]), q = await pane(t, [codexPicker]);
+  const mk = (name, claudeStatus) => ({ name, kind: 'codex', claudeStatus, liveSessionId: 'x', waitingFor: null });
+  const [a, idle, b] = await screenWaits([mk(p.name, 'busy'), mk(p.name, 'idle'), mk(q.name, 'busy')]);
+  assert.deepEqual([a.waitingFor, deckStatus(a)], ['permission prompt', 'waiting_input']);
+  assert.deepEqual([idle.waitingFor, deckStatus(idle)], [null, 'idle']);
+  assert.equal(b.waitingFor, 'question');
+  const gone = { ...mk(p.name, 'busy'), outOfUsage: 'limit' };
+  assert.equal((await screenWaits([gone]))[0].waitingFor, null);
+  assert.equal(p.log() + q.log(), '');
+});

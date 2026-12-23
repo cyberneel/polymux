@@ -8,9 +8,11 @@
 import { spawn } from 'node:child_process';
 import { config } from '../config.js';
 import { enabled as turnTelemetry, hookCurl } from '../turn-telemetry.js';
+import { chromeRun, SESSION_NUDGE, BROWSER_NUDGE } from './claude.js';
 
 const UUID_RE = /^[0-9a-fA-F-]{36}$/;
 const rec = (l) => { try { return JSON.parse(l); } catch { return null; } };
+const sq = (s) => `'${s.replace(/'/g, "'\\''")}'`; // one shell argument
 function badId() { const e = new Error('Invalid resume session id'); e.statusCode = 400; return e; }
 
 export const codex = {
@@ -68,13 +70,26 @@ export const codex = {
   // Wire the read-only Polymux MCP as a streamable-HTTP server via `-c` config
   // overrides (scoped to this launch). Bearer comes from POLYMUX_RO in the env.
   // Same handoff-aware toolset the Claude sessions get: search / get_context /
-  // list_sessions / save_session_summary (leave a note) / browser_*.
-  async wireFlags() {
+  // list_sessions / save_session_summary (leave a note) / browser_*. With the shared browser on,
+  // also the same Chrome connector and the same two instruction texts as a Claude session.
+  async wireFlags({ browser } = {}) {
     let flags = '';
-    if (config.sessionMcp && config.mcpTokenReadonly) {
+    const nudges = [];
+    const mcp = config.sessionMcp && config.mcpTokenReadonly;
+    if (mcp) {
+      nudges.push(SESSION_NUDGE);
       const url = `http://127.0.0.1:${config.port}/mcp`;
       flags += ` -c 'mcp_servers.polymux.url="${url}"' -c 'mcp_servers.polymux.bearer_token_env_var="POLYMUX_RO"' -c 'mcp_servers.polymux.env_http_headers={"X-Polymux-Session"="POLYMUX_SESSION"}'`;
     }
+    if (config.sessionBrowser || browser) {
+      // A JSON string array is valid TOML. 30 s to start, Claude Code's limit: npx on a bare box is slow.
+      const [cmd, ...args] = chromeRun();
+      flags += ` -c ${sq(`mcp_servers.chrome.command=${JSON.stringify(cmd)}`)} -c ${sq(`mcp_servers.chrome.args=${JSON.stringify([...args, '--browser-url', config.browserCdp])}`)} -c 'mcp_servers.chrome.startup_timeout_sec=30'`;
+      if (mcp) nudges.push(BROWSER_NUDGE); // the nudge is about Polymux's tab broker
+    }
+    // ponytail: this replaces a developer_instructions set in the user's own config.toml (none
+    // today); read theirs and append if someone sets one.
+    if (nudges.length) flags += ` -c ${sq(`developer_instructions=${JSON.stringify(nudges.join(' '))}`)}`;
     // Only once trusted: an untrusted hook stops the TUI on a "Hooks need review" modal.
     if (turnTelemetry() && await (hooksTrusted ??= trustCodexHooks().catch(() => false))) flags += hookOverrides().map((o) => ` -c '${o}'`).join('');
     return flags;

@@ -5,6 +5,7 @@ import { existsSync, readFileSync, openSync, readSync, fstatSync, closeSync, rea
 import { homedir } from 'node:os';
 import { swr } from './swr.js';
 import { getProvider, runsClaude } from './providers/index.js';
+import { capturePane, liveMenu } from './tmux.js'; // tmux.js reaches this file through slots.js; both only call each other at run time
 
 const exec = promisify(execFile);
 
@@ -111,8 +112,8 @@ export function cliTranscript(s) {
   }
   return best;
 }
-// ponytail: no waiting_input for codex/agy (an approval prompt reads as running, so nothing relays
-// early); add it from their menu screens if Friday needs to answer them.
+// waitingFor stays null here: neither log records an approval request, so screenWaits reads it
+// off the pane.
 function assignCli(s) {
   const t = cliTranscript(s);
   const tl = t && tail(t.file);
@@ -156,7 +157,20 @@ export const getAgents = swr(async () => {
 // matchAgents with a fresh `claude agents`, only when a Claude session can use it: the exec
 // costs ~0.8 CPU-s, which on a run every 15s was a tenant VM's whole idle floor.
 export async function attachAgents(sessions) {
-  return matchAgents(sessions, sessions.some((s) => runsClaude(s.kind)) ? await getAgents() : []);
+  return screenWaits(matchAgents(sessions, sessions.some((s) => runsClaude(s.kind)) ? await getAgents() : []));
+}
+
+// Codex and agy never log an approval request or a question (event types counted over 19 + 40 real
+// logs, 2026-12-23), so their "needs you" is the pane showing its own menu mid-turn. Only mid-turn:
+// an idle session's menu is one the user opened (/model). waitingFor is a fixed label, never screen
+// text, because it goes out in the phone push. One capture-pane per busy Codex/agy session.
+export async function screenWaits(sessions) {
+  await Promise.all(sessions.filter((s) => !runsClaude(s.kind) && s.claudeStatus === 'busy').map(async (s) => {
+    const opts = liveMenu(await capturePane(s.name, 0).catch(() => ''));
+    if (opts.length) s.waitingFor = /^yes\b/i.test(opts[0].label) ? 'permission prompt' : 'question';
+    if (deckStatus(s) !== 'waiting_input') s.waitingFor = null; // exited, out of usage: same rule as matchAgents
+  }));
+  return sessions;
 }
 
 // Attach each Polymux session's live Claude status by matching it to an agent.
