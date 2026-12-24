@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -31,4 +31,19 @@ test('a Codex session gets the same browser and instructions, each flag one shel
   assert.equal(val('mcp_servers.chrome.command'), existsSync(bin) ? process.execPath : 'npx');
   assert.deepEqual(val('mcp_servers.chrome.args').slice(-2), ['--browser-url', config.browserCdp]);
   assert.match(val('developer_instructions'), /several Polymux sessions.*Polymux's broker.*NEVER navigate, click, or close a tab you did not open/);
+});
+
+test('a Gemini session gets the shared browser only when it is switched on', async () => {
+  const { registerAgyMcp } = await import('../src/providers/agy.js');
+  const log = join(process.env.HOME, 'agy.log'), fake = join(process.env.HOME, 'agy');
+  writeFileSync(fake, `#!/bin/sh\nprintf '%s\\n' "$*" >> ${log}\n`, { mode: 0o755 }); // stands in for agy
+  Object.assign(config, { agyCommand: fake, sessionMcp: true, mcpTokenReadonly: 'ro', sessionBrowser: false });
+  await registerAgyMcp();
+  assert.ok(!readFileSync(log, 'utf8').includes(' chrome '));
+  config.sessionBrowser = true;
+  await registerAgyMcp();
+  const add = readFileSync(log, 'utf8').split('\n').filter((l) => l.includes(' chrome '));
+  assert.equal(add.length, 1);
+  assert.ok(add[0].startsWith('mcp add --type stdio chrome -- ') && add[0].endsWith(` --browser-url ${config.browserCdp}`));
+  assert.match(add[0], /chrome-devtools-mcp/);
 });

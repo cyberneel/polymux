@@ -11,6 +11,7 @@ import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { config } from '../config.js';
 import { enabled as turnTelemetry, hookCurl } from '../turn-telemetry.js';
+import { chromeRun } from './claude.js';
 
 const pexec = promisify(execFile);
 
@@ -41,7 +42,7 @@ export const agy = {
     return args;
   },
 
-  // MCP is registered globally (registerAgyMcp), not per launch. Nothing to append.
+  // MCP and the shared browser are registered globally (registerAgyMcp), not per launch. Nothing to append.
   async wireFlags() { return ''; },
 
   // Live status + conversation (agents.js). A running agy holds antigravity-cli/presence/<id>.lock
@@ -90,6 +91,12 @@ export async function registerAgyMcp() {
     await pexec(bin[0], [...bin.slice(1), 'mcp', 'add', '--type', 'stdio',
       '--env', `POLYMUX_RO=${config.mcpTokenReadonly}`, 'polymux', '--', process.execPath, join(import.meta.dirname, '..', 'mcp-stdio.js'), url]);
   } catch { /* agy not installed / add failed — agy sessions just launch without the MCP */ }
+  // The shared browser, as a Claude or Codex session gets it. agy's list is account-wide, so every
+  // agy run of the user's sees it; Friday's own agy turns do not (its agent declares its one
+  // connector and inherits none). agy has no instructions flag: the sharing rules reach it through
+  // the browser_* tool descriptions, which is why this sits behind the session MCP.
+  // ponytail: switching the shared browser off leaves the entry behind; `agy mcp remove chrome`.
+  if (config.sessionBrowser) await pexec(bin[0], [...bin.slice(1), 'mcp', 'add', '--type', 'stdio', 'chrome', '--', ...chromeRun(), '--browser-url', config.browserCdp]).catch(() => {});
 }
 
 // Turn-telemetry hooks (see turn-telemetry.js). No per-launch hook flag either, so like the MCP
