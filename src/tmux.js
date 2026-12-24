@@ -230,7 +230,8 @@ async function waitPane(name, test, ms) {
 // Did the CLI take a typed seed? 'taken' (working, or the text sits above the prompt),
 // 'typed' (seen at or below the prompt, or the prompt can't be found: Enter is safe there, as
 // an Enter on an empty prompt does nothing), 'menu' (no trace, a menu is up: never type or Enter
-// into it) or 'lost' (no trace anywhere: only then retype).
+// into it; a live one, so a startup screen's numbered tips don't count) or 'lost' (no trace
+// anywhere: only then retype).
 // A menu alone is not 'taken': on 2026-12-24 Codex 0.180's "GPT-5.6 Terra retires…" notice covered
 // the whole screen, the brief went nowhere and was marked delivered; the stand-in sat idle 8 hours.
 // `pane` is the visible screen only (-J): a CLI that wipes its screen must not count as having the brief.
@@ -241,7 +242,7 @@ export function seedState(pane, text) {
   const seen = (l) => (head && l.includes(head)) || /\[Pasted/i.test(l);
   const at = Math.max(lines.findLastIndex((l) => /^\s*[│┃]?\s*[❯›>]\s/.test(l)), 0); // the input row: ❯ Claude, › Codex, > agy
   if (lines.slice(0, at).some(seen)) return 'taken';
-  return lines.slice(at).some(seen) ? 'typed' : menuOptions(pane).length ? 'menu' : 'lost';
+  return lines.slice(at).some(seen) ? 'typed' : liveMenu(pane).length ? 'menu' : 'lost';
 }
 
 // Type the seed and make sure the CLI took it: Enter again if it sits unsent, type it again if
@@ -355,7 +356,7 @@ async function scheduleBoot(name, { rename, seed, provider, line }) {
     }
     // Some other menu before the prompt (Codex's model notice drew first on 2026-12-24): the CLI is
     // up, so wait for the user to answer it, up to 30 minutes, rather than give up after 28s.
-    if (menuOptions(pane).length && Date.now() < until) { up = true; i--; }
+    if ((seed || rename) && liveMenu(pane).length && Date.now() < until) { up = true; i--; }
   }
   console.warn(`[polymux] ${name}: the CLI's prompt never came up${seed ? '; its first message was not sent' : ''}`);
   if (seed) await tmux(['set-option', '-t', name, '@ccdeck_seed', 'failed']).catch(() => {});

@@ -56,6 +56,8 @@ test('seedState: retype only when the brief left no trace, else Enter or leave i
   // Codex 0.180's startup notice, the whole screen on 2026-12-24: a menu with no trace of the brief.
   const notice = '  GPT-5.6 Terra retires on December 23, 2026.\n  Switch to GPT-6.1 Terra to continue working in Codex.\n› 1. Try new model\n  2. Use existing model\n  enter/esc confirm · ^c quit';
   assert.equal(seedState(notice, brief), 'menu');
+  // Numbered tips on a startup screen are no menu: nothing highlighted, no key hint.
+  assert.equal(seedState('Tips for getting started:\n 1. Ask questions, edit files, or run commands.\n 2. Be specific for the best results.\n> \n  ? for shortcuts', brief), 'lost');
   // Asked a question after taking the brief: the brief sits above the menu.
   assert.equal(seedState(screen('❯ New reel for @cyber_neel: Bluetooth 6 Channel Sounding.', '● Which hook?', '❯ 1. Question', '  2. Stat'), brief), 'taken');
 });
