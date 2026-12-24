@@ -227,33 +227,41 @@ async function waitPane(name, test, ms) {
   return false;
 }
 
-// Did the CLI take a typed seed? 'taken' (working, asking, or the text sits above the prompt),
+// Did the CLI take a typed seed? 'taken' (working, or the text sits above the prompt),
 // 'typed' (seen at or below the prompt, or the prompt can't be found: Enter is safe there, as
-// an Enter on an empty prompt does nothing) or 'lost' (no trace anywhere: only then retype).
+// an Enter on an empty prompt does nothing), 'menu' (no trace, a menu is up: never type or Enter
+// into it) or 'lost' (no trace anywhere: only then retype).
+// A menu alone is not 'taken': on 2026-12-24 Codex 0.180's "GPT-5.6 Terra retires…" notice covered
+// the whole screen, the brief went nowhere and was marked delivered; the stand-in sat idle 8 hours.
 // `pane` is the visible screen only (-J): a CLI that wipes its screen must not count as having the brief.
 export function seedState(pane, text) {
-  if (/esc to (interrupt|cancel)/i.test(pane) || menuOptions(pane).length) return 'taken';
+  if (/esc to (interrupt|cancel)/i.test(pane)) return 'taken';
   const lines = String(pane || '').split('\n');
   const head = String(text).split('\n').find((l) => l.trim())?.trim().slice(0, 30) || '';
   const seen = (l) => (head && l.includes(head)) || /\[Pasted/i.test(l);
   const at = Math.max(lines.findLastIndex((l) => /^\s*[│┃]?\s*[❯›>]\s/.test(l)), 0); // the input row: ❯ Claude, › Codex, > agy
   if (lines.slice(0, at).some(seen)) return 'taken';
-  return lines.slice(at).some(seen) ? 'typed' : 'lost';
+  return lines.slice(at).some(seen) ? 'typed' : menuOptions(pane).length ? 'menu' : 'lost';
 }
 
 // Type the seed and make sure the CLI took it: Enter again if it sits unsent, type it again if
 // it is gone. On 2026-12-12 a Deep Session's brief, typed just after its /rename, left no trace
 // in the pane or transcript; the session sat at an empty prompt and Friday said it had started.
 // Marks the session @ccdeck_seed ok|failed for create_session to report.
+// A menu with no trace of the brief (a startup notice) is waited out for the user to answer, then
+// the brief goes in, sent or retyped as the screen then shows.
 // ponytail: an 8s look per try; a CLI that draws buffered keys later than that gets the brief twice.
+// A menu nobody answers for 30 minutes gives up as failed.
 async function deliverSeed(name, text) {
   let state = 'lost';
+  const until = Date.now() + 30 * 60_000;
   for (let i = 0; i < 3 && state !== 'taken'; i++) {
     if (state === 'lost') await pasteSubmit(name, text);
     else { await leaveCopyMode(name); await tmux(['send-keys', '-t', name, 'Enter']).catch(() => {}); }
-    for (const end = Date.now() + 8000; Date.now() < end; await sleep(400)) {
+    for (let end = Date.now() + 8000; Date.now() < end; await sleep(400)) {
       state = seedState(await tmux(['capture-pane', '-p', '-J', '-t', name]).catch(() => ''), text);
       if (state === 'taken') break;
+      if (state === 'menu' && Date.now() < until) end = Date.now() + 2000;
     }
   }
   if (state !== 'taken') console.warn(`[polymux] ${name}: the CLI never took its first message (${state})`);
@@ -345,6 +353,8 @@ async function scheduleBoot(name, { rename, seed, provider, line }) {
       return;
     }
   }
+  console.warn(`[polymux] ${name}: the CLI's prompt never came up${seed ? '; its first message was not sent' : ''}`);
+  if (seed) await tmux(['set-option', '-t', name, '@ccdeck_seed', 'failed']).catch(() => {});
 }
 
 // Our text still sits in the CLI's input row (its last prompt row), so its Enter was lost.
