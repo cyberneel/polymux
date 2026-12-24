@@ -116,10 +116,12 @@ browser (xterm.js)  ──ws──▶  Node/Fastify  ──node-pty──▶  tm
 - **Out of usage and auto-continue** — a Claude, Codex or agy session that runs out of usage or is
   signed out says so on its card (**out of usage** / **signed out**), with a **Continue on …**
   button for each other connected CLI. Claude and Publik pick up the same conversation; other
-  switches start a new conversation seeded with the context. By default a session whose plan runs
-  out carries on by itself, in the same tile, on the connected CLI with the most plan left, then
-  goes back to its own CLI with what the stand-in did once that plan resets (**Back to …** switches
-  back sooner). Publik bills per turn, so it's only used when you tick **Continue on Publik when a
+  switches start a new conversation seeded with the context. A session waits for you to pick, since
+  you may not want another model on its work. With `{"auto": true}` in
+  `~/.claude/cc-deck/auto-continue.json` (then restart), a session whose plan runs out carries on
+  by itself, in the same tile, on the connected CLI with the most plan left, then goes back to its
+  own CLI with what the stand-in did once that plan resets (**Back to …** switches back sooner).
+  Publik bills per turn, so auto-continue only uses it when you tick **Continue on Publik when a
   plan runs out** in the burn pill's popover.
 
 ### Handoff, notes & context

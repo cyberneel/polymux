@@ -61,7 +61,7 @@ function detailHtml(b) {
     : `<div class="burn-pop-title">Publik</div><div class="limit"><div class="limit-top"><span>Balance</span><span>${usd(pk.balance_micros)}</span></div>
       <div class="faint">${pk.spent_today_micros != null ? `today ${usd(pk.spent_today_micros)}${pk.daily_cap_micros ? ` of ${usd(pk.daily_cap_micros)} cap` : ''}` : ''}${pk.week_used_micros != null ? `, this week ${usd(pk.week_used_micros)}` : ''}</div>
       ${pk.top_up_url ? `<a href="${esc(pk.top_up_url)}" target="_blank" rel="noopener">Top up</a>` : ''}
-      ${b.auto ? `<label class="faint" title="Publik bills per turn, so sessions only move to it when this is on."><input type="checkbox" data-auto-publik${b.auto.publik ? ' checked' : ''}> Continue on Publik when a plan runs out</label>` : ''}</div>`;
+      ${b.auto?.auto ? `<label class="faint" title="Publik bills per turn, so sessions only move to it when this is on."><input type="checkbox" data-auto-publik${b.auto.publik ? ' checked' : ''}> Continue on Publik when a plan runs out</label>` : ''}</div>`;
   if (!b.available) return publik;
   return `${publik}<div class="burn-pop-title">Plan limits</div>
     ${card('Session (5h)', lim.session)}${card('Weekly', lim.weekly)}${(b.scopedWeekly || []).map((s) => card(`${esc(s.model)} weekly <span class="faint">(½ cap)</span>`, s)).join('')}${lim.monthly ? card('Monthly', lim.monthly) : ''}

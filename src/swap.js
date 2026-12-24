@@ -1,4 +1,6 @@
-// Auto-continue (task-722). A session whose turn stopped on a spent plan carries on, in the same
+// Auto-continue (task-722), off unless turned on: a Deep Session is deep work the user may not
+// want another model on, so by default a spent session stops and offers Continue on … instead.
+// When on, a session whose turn stopped on a spent plan carries on, in the same
 // tile, on the connected CLI with the most plan left. When the original plan is back and the
 // stand-in is idle, the original conversation resumes with what the stand-in did typed in.
 // The session answers to its original conversation id throughout (@ccdeck_resume, and
@@ -21,11 +23,11 @@ const DIR = join(homedir(), '.claude', 'cc-deck');
 const PREFS = join(DIR, 'auto-continue.json');
 const FULL = 0.95; // a plan window this used counts as spent
 
-// auto: continue on its own when a plan runs out. publik: may use Publik for it (it bills per
-// turn, so off until the user turns it on).
+// auto: continue on its own when a plan runs out (off: the user picks). publik: may use Publik
+// for it (it bills per turn, so off until the user turns it on).
 let prefsP = null;
 export function prefs() {
-  prefsP ||= readFile(PREFS, 'utf8').then((t) => ({ auto: true, publik: false, ...JSON.parse(t) }), () => ({ auto: true, publik: false }));
+  prefsP ||= readFile(PREFS, 'utf8').then((t) => ({ auto: false, publik: false, ...JSON.parse(t) }), () => ({ auto: false, publik: false }));
   return prefsP;
 }
 export async function setPrefs(p) {
