@@ -14,6 +14,7 @@ import { fetchBurn, renderBurnPill, openBurnPopover } from './burnpill.js';
 import { openHelp, maybeShowIntro } from './help.js';
 import { gateAtStart } from './publikgate.js';
 import { installPalette } from './palette.js';
+import { followOwn } from './look.js'; // Friday's look, here and on the terminal page
 
 // Inject shared styles.
 const styleEl = document.createElement('style');
@@ -21,39 +22,19 @@ styleEl.textContent = css;
 document.head.appendChild(styleEl);
 
 const app = document.getElementById('app');
-// Inside the FridayOS hub: the hub passes on Friday's look (LookMsg v1, friday design 4.4). Its mode holds for this
-// page only (the saved pick stays); its colours apply when the user has their own palette, over either look.
-// Radius, font and density stay Polymux's own (Bold or Soft). Only the parent counts; frame-ancestors decides who.
 let hubAt = '', hubNavWas = ''; // the hub that said hello, and the rail list it last got
-const LOOK_VARS = { bg: '--bg', surface: '--surface', text: '--fg', muted: '--muted', border: '--hair', accent: '--accent' };
 if (parent !== window) addEventListener('message', (e) => {
-  const d = e.data, c = d && d.colors, el = document.documentElement, S = el.style;
+  const d = e.data;
   if (e.source === parent && d && d.hub === 'hello') {
     hubAt = e.origin;
-    el.toggleAttribute('data-hubnav', !!d.nav);
+    document.documentElement.toggleAttribute('data-hubnav', !!d.nav);
     hubNavWas = '';
     hubNav();
     return hubBadge(true);
   }
   if (e.source === parent && d && d.hub === 'go' && e.origin === hubAt)
     return app.querySelector(d.id === 'new' ? '#new-btn' : `.tabs button[data-tab="${CSS.escape(String(d.id))}"]`)?.click();
-  if (e.source !== parent || !d || d.hub !== 'look' || d.v !== 1 || (d.mode !== 'light' && d.mode !== 'dark')) return;
-  const M = LOOK_VARS;
-  el.dataset.theme = d.mode;
-  el.toggleAttribute('data-clear', !!d.wallpaper); // the hub paints Friday's wallpaper behind every app (task-831)
-  Object.values(M).concat('--look-accent').forEach((v) => S.removeProperty(v));
-  if (c && Object.keys(M).every((k) => /^#[0-9a-f]{6}$/i.test(c[k]))) for (const k in M) S.setProperty(M[k], c[k]);
-  if (S.getPropertyValue('--accent')) S.setProperty('--look-accent', c.accent); // Bold's black top bar too
-  // In the workspace Friday's style wins for this page (the saved pick stays), and its text size and motion follow (A04/A05).
-  if (d.style === 'bold') delete el.dataset.look; else if (d.style === 'soft') el.dataset.look = 'soft';
-  paintAccess(d.access);
 });
-// Friday's text size and motion (A04). Polymux sizes in px, so zoom scales the page; "none" stops movement.
-function paintAccess(a) {
-  const el = document.documentElement, k = Number(a?.scale);
-  el.style.zoom = k >= 0.85 && k <= 2 && k !== 1 ? String(k) : '';
-  if (a?.motion === 'none') el.dataset.motion = 'none'; else delete el.dataset.motion;
-}
 // Bold or Soft (FridayOS theme pack): the server keeps the pick so it follows the user across devices, and
 // ccdeck.look mirrors it for the page heads, which set data-look before paint.
 // ponytail: only the dashboard syncs from the server; a terminal page opened first on a new device shows
@@ -62,30 +43,6 @@ function applyLook(look) {
   const el = document.documentElement;
   if (look === 'bold') delete el.dataset.look; else el.dataset.look = 'soft';
   localStorage.setItem('ccdeck.look', look === 'bold' ? 'bold' : 'soft');
-}
-// Outside the hub: the user's own Friday palette (task-832), pushed here with Friday's cred sync. Cached as CSS
-// so the page heads paint it before the first frame; inside the hub its message does this instead.
-function paintOwn(c) {
-  if (parent !== window) return;
-  const ok = (p) => p && Object.keys(LOOK_VARS).every((k) => /^#[0-9a-f]{6}$/i.test(p[k]));
-  const decl = (p) => Object.entries(LOOK_VARS).map(([k, v]) => `${v}:${p[k]}!important`).concat(`--look-accent:${c.dark.accent}!important`).join(';');
-  const css = ok(c?.light) && ok(c?.dark)
-    ? `:root{${decl(c.light)}}:root[data-theme=dark]{${decl(c.dark)}}@media (prefers-color-scheme:dark){:root:not([data-theme=light]){${decl(c.dark)}}}` : '';
-  localStorage.setItem('ccdeck.owncss', css);
-  let s = document.getElementById('own-look');
-  if (!css) return s?.remove();
-  s ??= document.head.appendChild(Object.assign(document.createElement('style'), { id: 'own-look' }));
-  s.textContent = css;
-}
-// Friday's look for this page, from the config at load and from every session poll after.
-let ownSeen;
-function followOwn(r) {
-  if (!('ownLook' in r)) return; // a server from before it sent this
-  const k = JSON.stringify([r.ownLook, r.ownAccess]);
-  if (k === ownSeen) return;
-  ownSeen = k;
-  paintOwn(r.ownLook);
-  if (parent === window) paintAccess(r.ownAccess);
 }
 let view = localStorage.getItem('ccdeck.view') || 'grid'; // grid | list | group
 let tab = localStorage.getItem('ccdeck.tab') || 'active'; // active | history | usage

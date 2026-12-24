@@ -8,6 +8,7 @@
 // NvimLink stands in for the pane's WebSocket (readyState, send, close, onopen, onclose), so the
 // pane code, key bar and paste paths in terminal.js work on it unchanged.
 import { encode, Decoder } from './msgpack.js';
+import { TERM_THEME } from './look.js';
 
 const TILDE = { 1: 'Home', 2: 'Insert', 3: 'Del', 4: 'End', 5: 'PageUp', 6: 'PageDown', 7: 'Home', 8: 'End', 11: 'F1', 12: 'F2', 13: 'F3', 14: 'F4', 15: 'F5', 17: 'F6', 18: 'F7', 19: 'F8', 20: 'F9', 21: 'F10', 23: 'F11', 24: 'F12' };
 const LETTER = { A: 'Up', B: 'Down', C: 'Right', D: 'Left', H: 'Home', F: 'End', P: 'F1', Q: 'F2', R: 'F3', S: 'F4' };
@@ -112,7 +113,9 @@ end`;
 export class NvimLink {
   constructor(url, term) {
     this.term = term;
-    this.saved = { theme: term.options.theme, cursorStyle: term.options.cursorStyle };
+    const { theme, cursorStyle, minimumContrastRatio } = term.options;
+    this.saved = { theme, cursorStyle, minimumContrastRatio };
+    this.own = false; // Neovim's own colours are up
     this.readyState = WebSocket.CONNECTING;
     this.onopen = this.onclose = null;
     this.dec = new Decoder();
@@ -188,8 +191,8 @@ export class NvimLink {
     globalThis.removeEventListener?.('focus', this.onFocus);
     if (this.readyState !== WebSocket.OPEN) return;
     this.term.write(MODES_OFF);
-    this.term.options.theme = this.saved.theme;
-    this.term.options.cursorStyle = this.saved.cursorStyle;
+    this.own = false;
+    Object.assign(this.term.options, this.saved);
   }
 
   call(method, params) { this.ws.send(encode([2, method, params])); }
@@ -384,7 +387,11 @@ const EVENTS = {
   default_colors_set(fg, bg, sp) {
     this.def = { fg, bg, sp };
     this.sgrs.clear();
-    if (fg >= 0 && bg >= 0) this.term.options.theme = { ...this.saved.theme, foreground: hex(fg), background: hex(bg), cursor: hex(fg), cursorAccent: hex(bg) };
+    if (fg >= 0 && bg >= 0) {
+      this.own = true;
+      this.term.options.theme = { ...TERM_THEME, foreground: hex(fg), background: hex(bg), cursor: hex(fg), cursorAccent: hex(bg) };
+      this.term.options.minimumContrastRatio = 1; // a colorscheme's faint text is meant
+    }
     this.all();
   },
   mode_info_set(_on, info) { this.modeInfo = info; },

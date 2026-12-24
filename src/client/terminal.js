@@ -15,6 +15,7 @@ import { pickFiles, sendFiles, toast } from './upload.js';
 import { fetchBurn, renderBurnPill, openBurnPopover } from './burnpill.js';
 import { NvimLink } from './nvim.js';
 import { installPalette } from './palette.js';
+import { TERM_THEME, followOwn, pagePalette, scale, still, termLook } from './look.js'; // Friday's look, here and on the dashboard
 
 const styleEl = document.createElement('style');
 styleEl.textContent = css;
@@ -185,19 +186,13 @@ const TERM_OPTS = {
   fontFamily: "'JetBrains Mono','SF Mono','Fira Code','Symbols Nerd Font Mono',ui-monospace,monospace",
   fontSize: +localStorage.getItem('ccdeck.fontSize') || 13, lineHeight: 1.0, // phones change size in the More menu
   cursorBlink: true, scrollback: 10000, allowProposedApi: true,
-  theme: {
-    // FridayOS dark palette; the terminal stays black in light mode too.
-    background: '#000000', foreground: '#ffffff', cursor: '#ffffff', selectionBackground: '#333333',
-    black: '#000000', brightBlack: '#6a6a6a', red: '#e5243b', brightRed: '#e5243b',
-    green: '#4cc276', brightGreen: '#4cc276', yellow: '#e0a32e', brightYellow: '#e0a32e',
-    blue: '#6ea8fe', brightBlue: '#6ea8fe', magenta: '#c099ff', brightMagenta: '#c099ff',
-    cyan: '#5fd3d3', brightCyan: '#5fd3d3', white: '#e6edf3', brightWhite: '#ffffff',
-  },
+  theme: TERM_THEME,
 };
 
 // Canvas/WebGL drawing never triggers a webfont load, and the WebGL atlas keeps any
-// glyph it drew as tofu, so load the icon font explicitly and redraw once it's in.
-document.fonts.load("13px 'Symbols Nerd Font Mono'").then(() => {
+// glyph it drew as tofu, so load the icon font explicitly and redraw once it's in. Its unicode-range
+// (terminal.html) leaves the space out: with it, a new text size would take its line height, not the text font's.
+document.fonts.load("13px 'Symbols Nerd Font Mono'", '\ue0b0').then(() => {
   for (const p of panes.values()) { p.term.clearTextureAtlas(); p.term.refresh(0, p.term.rows - 1); }
 }).catch(() => {});
 
@@ -208,6 +203,24 @@ function shortcutGuard(e) {
   if (e.altKey && /^Digit[1-9]$/.test(e.code)) return false; // e.code: on a Mac Alt+1 types ¡
   return true;
 }
+
+// Friday's look on the terminals themselves; CSS does the page around them. Your own A−/A+ size wins over the look's.
+function paintTerms() {
+  const p = pagePalette(), colors = termLook(p);
+  const fontSize = +localStorage.getItem('ccdeck.fontSize') || Math.round(13 * scale);
+  document.documentElement.toggleAttribute('data-ownterm', !!p);
+  Object.assign(TERM_OPTS, colors, { fontSize, cursorBlink: !still });
+  for (const { term, ws } of panes.values()) {
+    term.options.fontSize = fontSize;
+    // ponytail: only stops it (tmux or the program picks after that), so one may still ask for a blink again.
+    if (still) term.options.cursorBlink = false;
+    if (ws?.saved) Object.assign(ws.saved, colors); // Neovim draws in its own colours: these are for when it quits
+    if (!ws?.own) Object.assign(term.options, colors);
+  }
+  fitAll();
+}
+addEventListener('look', paintTerms);
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', paintTerms);
 
 // ---- pane pool: one warm xterm + ws per kept-alive session ----
 const panes = new Map(); // name -> pane
@@ -616,7 +629,7 @@ const closeOpts = () => { optsMenu.classList.remove('open'); optsBtn.setAttribut
 optsMenu.querySelectorAll('button[data-target]').forEach((b) =>
   b.addEventListener('click', () => { closeOpts(); document.getElementById(b.dataset.target)?.click(); }));
 optsMenu.querySelectorAll('button[data-font]').forEach((b) => b.addEventListener('click', () => {
-  const n = Math.min(20, Math.max(9, TERM_OPTS.fontSize + +b.dataset.font));
+  const n = Math.min(26, Math.max(9, TERM_OPTS.fontSize + +b.dataset.font)); // 26: Friday's largest text (2x)
   TERM_OPTS.fontSize = n; localStorage.setItem('ccdeck.fontSize', n);
   for (const p of panes.values()) p.term.options.fontSize = n;
   fitAll();
@@ -631,12 +644,13 @@ optsBtn.addEventListener('click', (e) => {
     setTimeout(() => document.addEventListener('click', close), 0);
   }
 });
-// Same flip as the dashboard's; the terminal itself stays black either way.
+// Same flip as the dashboard's; the terminal itself stays black either way, unless the look has colours of its own.
 document.getElementById('tb-theme').addEventListener('click', () => {
   const el = document.documentElement;
   const dark = el.dataset.theme ? el.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
   el.dataset.theme = dark ? 'light' : 'dark';
   localStorage.setItem('ccdeck.theme', el.dataset.theme);
+  paintTerms();
 });
 
 installPalette(async () => [
@@ -992,8 +1006,8 @@ document.getElementById('upload-btn').addEventListener('click', (e) => {
   m.innerHTML = `<button data-attach="1" title="Upload it and put its path in your next prompt">Attach to prompt…</button><button data-folder="0">Files…</button>${desktop ? '<button data-folder="1">Folder…</button>' : ''}`;
   const btn = e.currentTarget.offsetParent ? e.currentTarget : document.getElementById('opts-btn'); // on phones it lives in More
   const r = btn.getBoundingClientRect();
-  m.style.top = `${r.bottom + 4}px`;
-  m.style.right = `${Math.max(8, window.innerWidth - r.right)}px`;
+  m.style.top = `${(r.bottom + 4) / scale}px`; // the menu is zoomed, its button's box is not
+  m.style.right = `${Math.max(8, window.innerWidth - r.right) / scale}px`;
   document.body.appendChild(m);
   m.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
     m.remove();
@@ -1056,7 +1070,8 @@ function mruOrderedExisting() {
 let hubWaiting = -1;
 async function refreshSessions() {
   try {
-    const { sessions: list } = await api('/api/sessions');
+    const got = await api('/api/sessions'), list = got.sessions;
+    followOwn(got);
     sessions = list.concat(remoteCache); // remote sessions ride along (inert in the status logic below)
     // The workspace badge keeps counting while a session is the framed page (ux-audit-3 S10). Same
     // count as the dashboard's; not recorded as sent until the workspace has said hello.
@@ -1164,8 +1179,8 @@ function openWispMenu(b) {
   m.innerHTML = (s.origin === 'proactive' ? '<p>Started by Friday</p>' : '')
     + (threads.length ? `<p>Reports to</p>${threads.map((t) => `<a href="${esc(t.url)}" target="_blank" rel="noopener" title="Open in Friday">${esc(t.title || 'Untitled thread')}</a>`).join('')}` : '');
   const r = b.getBoundingClientRect();
-  m.style.top = `${r.bottom + 4}px`;
-  m.style.left = `${r.left}px`;
+  m.style.top = `${(r.bottom + 4) / scale}px`;
+  m.style.left = `${r.left / scale}px`;
   document.body.appendChild(m);
   // In the FridayOS hub a thread opens in its Friday dock, beside the session, instead of a new tab (task-842).
   m.addEventListener('click', (e) => {
@@ -1281,7 +1296,7 @@ function stepSwitcher(dir) { swIdx = (swIdx + dir + swList.length) % swList.leng
 function cycle(mod, reverse) { if (!switching) openSwitcher(reverse ? -1 : 1, mod); else stepSwitcher(reverse ? -1 : 1); }
 // A grid, so a long MRU list fits on screen. Columns fill the width (max 6);
 // arrows move by cell/row, Enter or a click picks.
-const swCols = () => Math.max(1, Math.min(swList.length, 6, Math.floor((innerWidth * 0.9 - 20) / 226)));
+const swCols = () => Math.max(1, Math.min(swList.length, 6, Math.floor((innerWidth * 0.9 / scale - 20) / 226)));
 function renderSwitcher() {
   swBox.style.setProperty('--cols', swCols());
   swBox.innerHTML = swList.map((name, i) => {
@@ -1359,6 +1374,7 @@ if (!currentSession) {
   location.replace('/'); // nothing to attach to: back to the dashboard
 } else {
   gateAtStart(api); // Sign in with publik, over the terminal, while the server's start-up gate is up
+  paintTerms();
   renderLayout();
   applySidebar();
   refreshSessions().then(reconcileWarm); // preload the recent sessions

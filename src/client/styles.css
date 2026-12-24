@@ -303,7 +303,7 @@ select { font-family: inherit; background: var(--bg); border: 1px solid var(--li
 
 /* ---- Modal ---- */
 .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; z-index: 100;}
-.modal { background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-lg); width: min(560px, 92vw); max-height: 86vh; overflow: auto; padding: 22px; }
+.modal { background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-lg); width: min(560px, 92vw); max-height: calc(86vh / var(--zoom, 1)); overflow: auto; padding: 22px; }
 .modal:focus { outline: none; }
 .modal h2 { margin: 0 0 16px; font-size: 22px; font-weight: 500; letter-spacing: -0.02em; }
 .field { margin-bottom: 14px; }
@@ -326,7 +326,7 @@ select { font-family: inherit; background: var(--bg); border: 1px solid var(--li
 .opts-size { display: flex; align-items: center; gap: 6px; padding: 4px 4px 4px 12px; font-size: 14px; color: var(--muted); border-top: 1px solid var(--hair); margin-top: 2px; }
 .opts-size span { flex: 1; }
 .opts-menu .opts-size button { width: auto; min-width: 44px; min-height: 40px; text-align: center; font-family: var(--mono); border: 1px solid var(--line); border-radius: var(--r-sm); }
-.help-modal { width: min(760px, 94vw); max-height: 88vh; display: flex; flex-direction: column; padding: 0; }
+.help-modal { width: min(760px, 94vw); max-height: calc(88vh / var(--zoom, 1)); display: flex; flex-direction: column; padding: 0; }
 .help-head { display: flex; align-items: center; justify-content: space-between; padding: 18px 22px 10px; }
 .help-head h2 { margin: 0; }
 .help-nav { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 22px 12px; border-bottom: 1px solid var(--hair); }
@@ -397,6 +397,16 @@ kbd { font-family: var(--mono); font-size: 11px; background: var(--surface); bor
 .split.row > .divider { cursor: col-resize; }
 .split.col > .divider { cursor: row-resize; }
 .divider:hover { background: var(--accent); }
+/* Friday's look has colours of its own: the terminal's frame takes them (its text: termLook in look.js). */
+html[data-ownterm] #terminal { background: var(--bg); }
+html[data-ownterm] .leaf-head { background: var(--surface); color: var(--muted); }
+html[data-ownterm] .leaf.focused .leaf-head, html[data-ownterm] .leaf-head .lh-close:hover { color: var(--fg); }
+html[data-ownterm] .leaf-head .lh-close:hover, html[data-ownterm] .divider:not(:hover) { background: var(--hair); }
+/* Friday's text size: zooming the page would blur the terminal and shift its mouse, so only what's around it is
+   zoomed. The terminal takes a font size instead (terminal.js); Friday's marks (drawLayer.js) are placed in page px. */
+html:has(#app-term) { zoom: 1 !important; }
+html:has(#app-term) :is(#sidebar, .term-bar, .keybar, .leaf-head, body > :not(#app-term, #pm-drawlayer)) { zoom: var(--zoom, 1); }
+html[style*="--zoom"] .term-bar { flex-wrap: wrap; row-gap: 4px; height: auto; min-height: 44px; } /* larger text needs more room than one row may have */
 #drop-hint { position: absolute; z-index: 5; pointer-events: none; background: color-mix(in srgb, var(--accent) 28%, transparent); outline: 2px solid var(--accent); outline-offset: -2px; transition: left .08s, top .08s, width .08s, height .08s; }
 .sb-item.shown { box-shadow: inset 2px 0 0 var(--muted); }
 
@@ -459,7 +469,7 @@ kbd { font-family: var(--mono); font-size: 11px; background: var(--surface); bor
 /* Ctrl+Tab quick-switcher overlay */
 .switcher { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; z-index: 300;}
 .sw-box { background: var(--bg); border: 1px solid var(--line); border-radius: var(--r); padding: 10px;
-  display: grid; grid-template-columns: repeat(var(--cols, 1), minmax(0, 220px)); gap: 6px; max-width: 90vw; max-height: 80vh; overflow-y: auto; }
+  display: grid; grid-template-columns: repeat(var(--cols, 1), minmax(0, 220px)); gap: 6px; max-width: calc(90vw / var(--zoom, 1)); max-height: calc(80vh / var(--zoom, 1)); overflow-y: auto; }
 .sw-item { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 8px; padding: 10px 12px; border-radius: var(--r-sm);font-size: 14px; cursor: pointer; }
 .sw-t, .sw-d { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sw-d { grid-column: 2; font-size: 11px; opacity: .6; }
@@ -469,7 +479,7 @@ kbd { font-family: var(--mono); font-size: 11px; background: var(--surface); bor
 .sw-item .sb-dot.sb-wisp { margin: 0 -2px 0 -6px; } /* titles stay in line with the 8px dots, with room before the text */
 .sw-item.sel .sb-wisp.live, .sw-item.sel .sb-wisp.ready { color: var(--bg); }
 
-.toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); width: max-content; background: var(--bg); border: 1px solid var(--line); border-radius: var(--r); padding: 12px 18px;font-size: 13px; z-index: 200; max-width: calc(100vw - 32px); text-align: center; animation: toast-in var(--dur-2) var(--ease-out); transition: opacity var(--dur-2); }
+.toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); width: max-content; background: var(--bg); border: 1px solid var(--line); border-radius: var(--r); padding: 12px 18px;font-size: 13px; z-index: 200; max-width: calc(100vw / var(--zoom, 1) - 32px); text-align: center; animation: toast-in var(--dur-2) var(--ease-out); transition: opacity var(--dur-2); }
 .toast.out { opacity: 0; }
 body:has(#update-toast) #update-howto { bottom: 88px; } /* both update notices: stack, never overlap */
 .toast .ti { width: 15px; height: 15px; margin-right: 8px; vertical-align: -3px; color: var(--green); }
@@ -518,7 +528,7 @@ body:has(#update-toast) #update-howto { bottom: 88px; } /* both update notices: 
 }
 .upload-menu button { border: none; background: transparent; text-align: left; padding: 9px 14px;font-size: 13px; white-space: nowrap; }
 .upload-menu button:hover { background: var(--surface); }
-.wisp-menu { max-width: min(320px, calc(100vw - 16px)); }
+.wisp-menu { max-width: min(320px, calc(100vw / var(--zoom, 1) - 16px)); }
 .wisp-menu p { margin: 0; padding: 6px 14px 2px; font-size: 12px; color: var(--muted); }
 .wisp-menu a { padding: 9px 14px; font-size: 13px; color: inherit; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wisp-menu a:hover { background: var(--surface); }
@@ -614,7 +624,7 @@ body:has(#update-toast) #update-howto { bottom: 88px; } /* both update notices: 
   .mtable { font-size: 12px; }
 
   /* quick-switcher fits the screen */
-  .sw-box { width: 86vw; grid-template-columns: minmax(0, 1fr); }
+  .sw-box { width: calc(86vw / var(--zoom, 1)); grid-template-columns: minmax(0, 1fr); }
 
   /* terminal: sidebar becomes an off-canvas drawer */
   #sidebar {
@@ -654,7 +664,7 @@ body:has(#update-toast) #update-howto { bottom: 88px; } /* both update notices: 
 html[data-motion=none] *, html[data-motion=none] *::before, html[data-motion=none] *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 
 /* ===================== session graph viewer ===================== */
-.graph-modal { width: min(1100px, 95vw); max-height: 88vh; padding: 0; display: flex; flex-direction: column; overflow: hidden; }
+.graph-modal { width: min(1100px, 95vw); max-height: calc(88vh / var(--zoom, 1)); padding: 0; display: flex; flex-direction: column; overflow: hidden; }
 .graph-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 15px 18px; border-bottom: 1px solid var(--hair); }
 .graph-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
 /* segmented control for the share modal */
@@ -678,7 +688,7 @@ html[data-motion=none] *, html[data-motion=none] *::before, html[data-motion=non
 .seed-item-meta { font-family: var(--mono); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---- storage & cleanup hub ---- */
-.storage-modal { width: min(720px, 95vw); max-height: 86vh; padding: 0; display: flex; flex-direction: column; overflow: hidden; }
+.storage-modal { width: min(720px, 95vw); max-height: calc(86vh / var(--zoom, 1)); padding: 0; display: flex; flex-direction: column; overflow: hidden; }
 .st-body { overflow: auto; padding: 12px 18px; flex: 1; min-height: 0; }
 .st-sec { margin-bottom: 18px; }
 .st-sec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; font-weight: 600; padding: 6px 2px; border-bottom: 1px solid var(--hair); margin-bottom: 4px; }

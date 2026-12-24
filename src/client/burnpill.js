@@ -1,6 +1,8 @@
 // Shared ccburn quick-view pill (top bar) for the dashboard and terminal pages.
 // Each page owns its own fetch loop; this module owns the rendering + popover so
 // the two can't drift.
+import { scale } from './look.js';
+
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const pctOf = (l) => (l ? Math.round((l.utilization || 0) * 100) : null);
 // ccburn status strings are e.g. "behind_pace" / "on_pace" / "ahead_of_pace" —
@@ -78,16 +80,16 @@ export async function openBurnPopover(btn, burn, refresh) {
   p.id = 'burn-pop'; p.className = 'burn-pop';
   p.innerHTML = burn && (burn.available || burn.publik) ? detailHtml(burn) : '<div class="faint">ccburn unavailable</div>';
   const r = btn.getBoundingClientRect();
-  p.style.top = `${r.bottom + 6}px`;
+  p.style.top = `${(r.bottom + 6) / scale}px`; // it is zoomed with the look's text size, its button's box is not
   if (window.matchMedia('(max-width: 700px)').matches) {
     // Narrow screens: center under the bar + clamp to viewport (anchoring to the
     // button's edge overflows off-screen).
     p.style.left = '50%';
     p.style.right = 'auto';
     p.style.transform = 'translateX(-50%)';
-    p.style.width = 'min(340px, calc(100vw - 16px))';
+    p.style.width = 'min(340px, calc(100vw / var(--zoom, 1) - 16px))';
   } else {
-    p.style.right = `${Math.max(8, window.innerWidth - r.right)}px`;
+    p.style.right = `${Math.max(8, window.innerWidth - r.right) / scale}px`;
   }
   document.body.appendChild(p);
   p.addEventListener('click', (e) => { if (e.target.closest('label')) e.stopPropagation(); }); // keep it open on the toggle
