@@ -2,6 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { trustKey, onPrompt, seedState } from '../src/tmux.js';
 import { claude } from '../src/providers/claude.js';
+import { codexSuccessor } from '../src/providers/codex.js';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 // Claude 2.1.299's trust menu, as a Deep Session showed it on 2026-10-14 (cursor on "No, exit").
 const menu = (cursorOnYes) => [
@@ -54,4 +58,19 @@ test('seedState: retype only when the brief left no trace, else Enter or leave i
   assert.equal(seedState(notice, brief), 'menu');
   // Asked a question after taking the brief: the brief sits above the menu.
   assert.equal(seedState(screen('❯ New reel for @cyber_neel: Bluetooth 6 Channel Sounding.', '● Which hook?', '❯ 1. Question', '  2. Stat'), brief), 'taken');
+});
+
+// The pin and cache as Codex 0.180 held them on 2026-12-24.
+test('codexSuccessor: the model Codex names for a retiring pin, else null', () => {
+  const home = mkdtempSync(join(tmpdir(), 'codex-'));
+  const models = { models: [
+    { slug: 'gpt-6.1-terra', upgrade: null },
+    { slug: 'gpt-5.6-terra', upgrade: { model: 'gpt-6.1-terra', retirement_at: '2026-12-23T20:00:00Z' } },
+  ] };
+  writeFileSync(join(home, 'models_cache.json'), JSON.stringify(models));
+  writeFileSync(join(home, 'config.toml'), 'model = "gpt-5.6-terra"\nmodel_reasoning_effort = "medium"\n');
+  assert.equal(codexSuccessor(home), 'gpt-6.1-terra');
+  writeFileSync(join(home, 'config.toml'), 'model = "gpt-6.1-terra"\n');
+  assert.equal(codexSuccessor(home), null);
+  assert.equal(codexSuccessor(join(home, 'missing')), null);
 });

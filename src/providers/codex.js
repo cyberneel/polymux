@@ -6,6 +6,9 @@
 // read-only bearer is passed through the POLYMUX_RO env var (Codex only supports
 // an env-var bearer for HTTP MCP), which createSession exports on the launch line.
 import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { config } from '../config.js';
 import { enabled as turnTelemetry, hookCurl } from '../turn-telemetry.js';
 import { chromeRun, SESSION_NUDGE, BROWSER_NUDGE } from './claude.js';
@@ -14,6 +17,19 @@ const UUID_RE = /^[0-9a-fA-F-]{36}$/;
 const rec = (l) => { try { return JSON.parse(l); } catch { return null; } };
 const sq = (s) => `'${s.replace(/'/g, "'\\''")}'`; // one shell argument
 function badId() { const e = new Error('Invalid resume session id'); e.statusCode = 400; return e; }
+
+// The model Codex itself names to replace the pinned one it is retiring (models_cache.json's
+// "upgrade"), or null. A retiring pin opens Codex on a full-screen "Try new model / Use existing
+// model" notice that no one answers in a handoff (2026-12-24); launching on the successor skips it.
+// ponytail: reads Codex's own files; if their shape changes this is null, the notice is back, and
+// the boot waits for the user to answer it.
+export function codexSuccessor(home = process.env.CODEX_HOME || join(homedir(), '.codex')) {
+  try {
+    const pin = /^model\s*=\s*"([^"]+)"/m.exec(readFileSync(join(home, 'config.toml'), 'utf8'))?.[1];
+    const m = pin && JSON.parse(readFileSync(join(home, 'models_cache.json'), 'utf8')).models?.find((x) => x.slug === pin);
+    return m?.upgrade?.model || null;
+  } catch { return null; }
+}
 
 export const codex = {
   kind: 'codex',
@@ -31,6 +47,8 @@ export const codex = {
       args = fork ? ` fork ${resume}` : ` resume ${resume}`; // codex subcommands
     }
     if (config.codexApproval) args += ` -a ${config.codexApproval}`; // approval policy = its permission mode
+    const next = codexSuccessor();
+    if (next) args += ` -m ${sq(next)}`;
     return args;
   },
 

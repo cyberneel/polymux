@@ -301,6 +301,7 @@ async function confirmSubmit(name, re, tries = 5) {
 async function scheduleBoot(name, { rename, seed, provider, line }) {
   const trust = provider && provider.trust;
   let trustTries = 0, up = false, tries = 0;
+  const until = Date.now() + 30 * 60_000;
   for (let i = 0; i < 40; i++) {
     await sleep(700);
     if (!up && line && (await tmux(['show-options', '-t', name, '-qv', '@ccdeck_exit']).catch(() => '')).trim()) {
@@ -352,6 +353,9 @@ async function scheduleBoot(name, { rename, seed, provider, line }) {
       }
       return;
     }
+    // Some other menu before the prompt (Codex's model notice drew first on 2026-12-24): the CLI is
+    // up, so wait for the user to answer it, up to 30 minutes, rather than give up after 28s.
+    if (menuOptions(pane).length && Date.now() < until) { up = true; i--; }
   }
   console.warn(`[polymux] ${name}: the CLI's prompt never came up${seed ? '; its first message was not sent' : ''}`);
   if (seed) await tmux(['set-option', '-t', name, '@ccdeck_seed', 'failed']).catch(() => {});
