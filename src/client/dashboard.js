@@ -153,6 +153,31 @@ function renderUpdatePill() {
   b.style.display = upstream ? '' : 'none';
   if (upstream) b.title = `${upstream.behind} new commit${upstream.behind === 1 ? '' : 's'} upstream. Click for how to update.`;
 }
+// Sessions on an older CLI than the one installed (Claude shows its new models only after a
+// restart). The pill restarts the idle ones, one by one, on their conversations.
+const stale = () => sessions.filter((s) => s.outdated);
+function renderRestartPill() {
+  const b = document.getElementById('restart-btn');
+  if (!b) return;
+  const n = stale().length;
+  b.style.display = n ? '' : 'none';
+  b.textContent = `Restart ${n} for update`;
+  b.title = `${n} Deep Session${n === 1 ? ' runs' : 's run'} an older CLI than the one installed. Restart the idle ones on their conversations; working ones wait.`;
+}
+async function restartStale(e) {
+  const b = e.currentTarget, idle = stale().filter((s) => s.claudeStatus === 'idle' && !s.waitingFor);
+  if (!idle.length) return toast('They are all working. Try again once they are idle.');
+  if (!confirm(`Restart ${idle.length} idle Deep Session${idle.length === 1 ? '' : 's'} on the newer CLI? Each reopens its conversation. Text typed but not sent may be lost.`)) return;
+  b.disabled = true;
+  let done = 0;
+  for (const s of idle) {
+    try { await api(`/api/sessions/${s.name}/relaunch`, { method: 'POST' }); done++; } catch { /* it started working meanwhile */ }
+    await new Promise((r) => setTimeout(r, 1000)); // ponytail: 1 s apart so they don't all boot at once
+  }
+  b.disabled = false;
+  toast(`Restarted ${done} of ${idle.length} Deep Session${idle.length === 1 ? '' : 's'}.`);
+  refresh();
+}
 function showUpdateHowTo() {
   document.getElementById('update-howto')?.remove();
   if (!upstream) return;
@@ -334,6 +359,7 @@ function render() {
       <div class="spacer"></div>
       <button id="burn-btn" class="burn-pill" title="Usage limits (ccburn)" style="display:none"></button>
       <button id="update-btn" class="burn-pill" style="display:none">Update</button>
+      <button id="restart-btn" class="burn-pill" style="display:none"></button>
       <button class="primary" id="new-btn" title="New Deep Session">${matchMedia('(max-width: 700px)').matches ? 'New' : 'New Deep Session'}</button>
       <button id="snapshot-btn" class="icon" title="Snapshot Deep Sessions (restore after a reboot)">Snapshot<span class="snap-age" id="snap-age"></span></button>
       <button id="storage-btn" class="icon" title="Storage &amp; cleanup">Storage</button>
@@ -424,6 +450,8 @@ function render() {
   burnBtn.addEventListener('click', (e) => { e.stopPropagation(); openBurnPopover(burnBtn, burnData, async () => { await loadBurn(); return burnData; }); });
   renderUpdatePill();
   document.getElementById('update-btn').addEventListener('click', showUpdateHowTo);
+  renderRestartPill();
+  document.getElementById('restart-btn').addEventListener('click', restartStale);
   document.getElementById('new-btn').addEventListener('click', openNewModal);
   document.getElementById('storage-btn').addEventListener('click', openStorage);
   renderSnapAge();
@@ -661,6 +689,7 @@ function cardHtml(s) {
       <span class="faint">${s.attached ? 'attached, ' : ''}${fmtTime(s.lastActivity)}</span>
       <div class="spacer"></div>
       ${s.exited ? `<button class="burn-pill relaunch-btn" title="Its CLI quit. Start it again here, on the conversation it last ran.">Relaunch</button>` : ''}
+      ${s.outdated ? `<button class="burn-pill relaunch-btn" title="A newer version of its CLI is installed. Restart it here, on the same conversation, to use it.">Restart</button>` : ''}
       ${s.parked ? `<button class="burn-pill main-btn" title="${esc(parkedTip(s))}">Back to main</button>` : ''}
       ${continueTargets(s, cfg.providers).map((p) => `<button class="burn-pill cont-btn" data-kind="${esc(p.kind)}">Continue on ${esc(p.label)}</button>`).join('')}
       ${s.swap ? `<span class="faint" title="Its own plan ran out. It goes back with what was done once the plan resets.">${esc(swapText(s, cfg.providers))}</span><button class="burn-pill back-btn">${esc(backText(s, cfg.providers))}</button>` : ''}
@@ -705,6 +734,7 @@ async function refresh() {
     sessionsLoaded = true;
     sessionsFail = null;
     hubBadge();
+    renderRestartPill();
   } catch (e) {
     sessionsFail = { since: sessionsFail?.since || Date.now(), msg: e.message };
   }

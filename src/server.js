@@ -32,7 +32,7 @@ import {
 import { registerDevice, apnsEnabled } from './apns.js';
 import { attachHandler, nvimHandler } from './pty.js';
 import { initServer } from './tmux.js';
-import { attachAgents } from './agents.js';
+import { attachAgents, cliOutdated } from './agents.js';
 import { listHistory, cliHistory, keepCliTitles, claudeLiveMeta } from './history.js';
 import { buildGraph, buildThread } from './graph.js';
 import { runHandoff } from './handoff.js';
@@ -68,7 +68,10 @@ async function enrichedSessions() {
       if (m.mode) s.mode = m.mode;
       s.noteCount = countNotes(notes, lineageIds(s));
     }));
-    for (const s of sessions) s.switching = switching(s); // moving to or from a stand-in (swap.js)
+    for (const s of sessions) {
+      s.switching = switching(s); // moving to or from a stand-in (swap.js)
+      s.outdated = !s.exited && !!s.liveSessionId && cliOutdated(s.panePid); // a newer CLI is installed: Restart
+    }
   } catch { /* degrade */ }
   return sessions;
 }
@@ -452,13 +455,17 @@ app.post('/api/sessions/:name/main', async (req, reply) => {
   }
 });
 
-// Its CLI quit (sessions show `exited`): launch it again in the same tile, on the conversation
-// it last ran. A crash days later, or a launch that kept failing at boot.
+// Its CLI quit (sessions show `exited`), or it's idle and the user wants it restarted (Restart: a
+// newer CLI is installed): launch it again in the same tile, on the conversation it last ran.
 app.post('/api/sessions/:name/relaunch', async (req, reply) => {
   try {
     const all = await enrichedSessions();
     const s = all.find((x) => x.name === req.params.name);
-    if (!s?.exited) return reply.code(409).send({ error: 'Its CLI is still running' });
+    if (!s) return reply.code(404).send({ error: 'No such session' });
+    // Only between turns: a restart mid-turn would cut the turn off. The status can be 10 s old
+    // (claude agents), so the screen has the last word: a turn shows "esc to interrupt".
+    if (!s.exited && (s.claudeStatus !== 'idle' || s.waitingFor || /esc to (interrupt|cancel)/i.test(await capturePane(s.name, 0))))
+      return reply.code(409).send({ error: 'It is working. Restart it once it is idle.' });
     // On a stand-in (swap.js) the tag is the other engine's conversation: only its own last one fits.
     const resume = s.lastLive || (s.swap ? undefined : s.resumedFrom) || undefined;
     if (resume && all.some((x) => x !== s && x.liveSessionId === resume)) return reply.code(409).send({ error: 'That conversation is open in another session' });

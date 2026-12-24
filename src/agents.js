@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { dirname, join } from 'node:path';
-import { existsSync, readFileSync, openSync, readSync, fstatSync, closeSync, readdirSync, readlinkSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, openSync, readSync, fstatSync, closeSync, readdirSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { swr } from './swr.js';
 import { getProvider, runsClaude } from './providers/index.js';
@@ -17,6 +17,25 @@ function childPids(pid) {
     return [];
   }
 }
+// Does a session run an older CLI than the one installed now? Its program file was replaced since
+// it started (agy and npm's Codex update in place, so the old one reads "(deleted)"), or its command
+// now leads to another file (Claude keeps each version in its own file and moves the link). Codex
+// is `node codex.js`, which starts the real program, so for a node CLI look one level down.
+// ponytail: Linux only (/proc); elsewhere it never shows.
+export function cliOutdated(panePid) {
+  const exe = (p) => { try { return readlinkSync(`/proc/${p}/exe`); } catch { return ''; } };
+  const kid = childPids(panePid)[0];
+  const top = kid ? exe(kid) : '';
+  if (!top) return false;
+  if ((/\/node$/.test(top) ? childPids(kid) : [kid]).some((p) => exe(p).endsWith(' (deleted)'))) return true;
+  try {
+    const arg0 = readFileSync(`/proc/${kid}/cmdline`, 'utf8').split('\0')[0];
+    const path = readFileSync(`/proc/${kid}/environ`, 'utf8').split('\0').find((v) => v.startsWith('PATH='))?.slice(5) || '';
+    const found = arg0.startsWith('/') ? arg0 : path.split(':').filter(Boolean).map((d) => join(d, arg0)).find((f) => existsSync(f));
+    return !!found && realpathSync(found) !== top;
+  } catch { return false; }
+}
+
 // A PARKED interactive session (its conversation handed to a background job) is left
 // out of `claude agents`; its registry file names the job it parked into (parkedJobId)
 // and keeps sessionId = the full-context main conversation the pane came from.
