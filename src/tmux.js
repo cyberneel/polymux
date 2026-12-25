@@ -1,11 +1,11 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { statfsSync } from 'node:fs';
 import { stat, readdir, mkdir, readFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import crypto from 'node:crypto';
 import { config } from './config.js';
 import { getProvider, providerAvailable, DEFAULT_KIND, runsClaude } from './providers/index.js';
+import { scratchEnv } from './scratch.js';
 import { ensureSlot } from './slots.js'; // slots.js imports this file back; both only call each other at run time
 
 const exec = promisify(execFile);
@@ -562,16 +562,6 @@ export async function createSession({ dir, title, resume, fork, seed, browser, k
   // so a clean session doesn't stall or close on it.
   scheduleBoot(name, { rename: doRename ? cleanTitle : null, seed, provider, line }).catch(() => {});
   return name;
-}
-
-// Where /tmp is a RAM disk (tmpfs, the systemd default), everything a session leaves there holds
-// RAM or swap until it's deleted: 25 sessions had parked 13 GB. Point them at /var/tmp, which is on
-// disk (systemd clears what's unused for 30 days). Claude Code has its own variable for its
-// scratchpads; the other CLIs, and what sessions run, follow TMPDIR. One already set wins.
-export function scratchEnv(env = process.env, fsType = (dir) => statfsSync(dir).type) {
-  const TMPFS = 0x01021994;
-  try { if (fsType('/tmp') !== TMPFS || fsType('/var/tmp') === TMPFS) return ''; } catch { return ''; }
-  return ['CLAUDE_CODE_TMPDIR', 'TMPDIR'].filter((k) => !env[k]).map((k) => `${k}=/var/tmp `).join('');
 }
 
 // Launch the CLI inside the pane's login shell so the session survives if it exits.

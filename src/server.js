@@ -764,9 +764,10 @@ app.post('/api/storage/delete', async (req, reply) => {
     for (const s of await enrichedSessions()) {
       if (s.liveSessionId) protectedIds.add(s.liveSessionId);
       if (s.resumedFrom) protectedIds.add(s.resumedFrom);
+      if (s.lastLive) protectedIds.add(s.lastLive); // its CLI has quit, but Relaunch reopens this one
     }
     return await deleteArtifacts(
-      { handoffs: b.handoffs || [], caches: b.caches || [], transcripts: b.transcripts || [] },
+      { handoffs: b.handoffs || [], caches: b.caches || [], transcripts: b.transcripts || [], scratch: b.scratch || [] },
       protectedIds,
     );
   } catch (err) {

@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import './config.js'; // loads .env and the old CCDECK_* names before the env reads below
 import { findTranscriptFile, isSessionId } from './graph.js';
 import { transcriptMeta } from './history.js';
+import { listScratch, deleteScratch, scratchName, SCRATCH_ROOT } from './scratch.js';
 
 // App-owned artifact locations.
 const HANDOFF_DIR = join(homedir(), '.claude', 'cc-deck', 'handoffs');
@@ -62,16 +63,24 @@ async function listTranscripts() {
 // Everything the hub manages: Polymux's own artifacts (handoffs, caches) plus all
 // Claude transcripts grouped by directory.
 export async function listArtifacts() {
-  const [handoffs, caches, transcripts, fsu] = await Promise.all([
-    listFiles(HANDOFF_DIR), listFiles(CACHE_DIR), listTranscripts(), statfs(homedir()).catch(() => null),
+  const [handoffs, caches, transcripts, fsu, scratch] = await Promise.all([
+    listFiles(HANDOFF_DIR), listFiles(CACHE_DIR), listTranscripts(), statfs(homedir()).catch(() => null), listScratch(),
   ]);
+  // Whose scratch is it? The folder name comes from the conversation's id.
+  const owner = new Map(transcripts.flatMap((g) => g.items.map((x) => [scratchName(x.sessionId), { id: x.sessionId, dir: g.encoded }])));
+  for (const f of scratch) {
+    const o = owner.get(f.name);
+    if (!o) continue;
+    f.sessionId = o.id;
+    f.title = (await transcriptMeta(join(PROJECTS_DIR, o.dir, `${o.id}.jsonl`)).catch(() => null))?.title || '';
+  }
   const sum = (a) => a.reduce((n, x) => n + x.sizeKb, 0);
   const tKb = transcripts.reduce((n, g) => n + g.sizeKb, 0);
   const tCount = transcripts.reduce((n, g) => n + g.count, 0);
   return {
-    handoffs, caches, transcripts,
-    dirs: { handoffs: HANDOFF_DIR, caches: CACHE_DIR },
-    totals: { handoffsKb: sum(handoffs), cachesKb: sum(caches), transcriptsKb: tKb, transcriptCount: tCount },
+    handoffs, caches, transcripts, scratch,
+    dirs: { handoffs: HANDOFF_DIR, caches: CACHE_DIR, scratch: SCRATCH_ROOT },
+    totals: { handoffsKb: sum(handoffs), cachesKb: sum(caches), scratchKb: sum(scratch), transcriptsKb: tKb, transcriptCount: tCount },
     // df-style used/total of HOME's filesystem. In the hosted VM HOME is /data, so this is the honest
     // "disk used" for systems /account — the host's view of the VM disk file never shrinks on delete.
     disk: fsu && { total: fsu.blocks * fsu.bsize, used: (fsu.blocks - fsu.bfree) * fsu.bsize },
@@ -93,10 +102,11 @@ async function unlinkIn(dir, name, result) {
 // Selectively delete chosen artifacts. `protectedIds` = session ids that are
 // currently running (their transcripts are refused to avoid corrupting a live
 // session). Everything is explicit/opt-in — nothing is deleted that wasn't named.
-export async function deleteArtifacts({ handoffs = [], caches = [], transcripts = [] }, protectedIds = new Set()) {
+export async function deleteArtifacts({ handoffs = [], caches = [], transcripts = [], scratch = [] }, protectedIds = new Set()) {
   const result = { deleted: 0, freedKb: 0, errors: [] };
   for (const n of handoffs) await unlinkIn(HANDOFF_DIR, n, result);
   for (const n of caches) await unlinkIn(CACHE_DIR, n, result);
+  await deleteScratch(scratch, protectedIds, result);
   for (const id of transcripts) {
     if (!isSessionId(id)) { result.errors.push(`${id}: invalid id`); continue; }
     if (protectedIds.has(id)) { result.errors.push(`${id}: session is running`); continue; }

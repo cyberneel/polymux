@@ -552,10 +552,11 @@ service's cgroup, so the default `control-group` kill would destroy every sessio
 `KillMode=process` stops only the node process and leaves tmux (and your sessions) running across
 restarts.
 
-**Scratch files:** where `/tmp` is a RAM disk (the systemd default), whatever sessions leave there
-fills RAM and swap. Polymux then starts them with `CLAUDE_CODE_TMPDIR` and `TMPDIR` set to `/var/tmp`,
-which is on disk and cleared of files unused for 30 days. Set either variable yourself to override it.
-A session that's already running moves over when it's relaunched.
+**Scratch files:** Claude's scratchpads live in `~/.local/state/polymux/scratch`, not `/tmp`, so they
+survive a reboot and the system's temp cleanup, and don't sit in RAM. They stay until you delete them
+in **Storage & cleanup**, which shows the conversation each belongs to. Set `CLAUDE_CODE_TMPDIR` to
+keep them elsewhere. Where `/tmp` is a RAM disk, sessions also get `TMPDIR=/var/tmp` for throwaway
+files. A session that's already running moves over when it's relaunched.
 
 **Remember:** changes to `.env` need `systemctl --user restart polymux`; changes to `src/client/*`
 need `npm run build` first. With `KillMode=process`, restarts no longer disturb running sessions.
