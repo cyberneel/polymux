@@ -11,7 +11,7 @@ import fastifyCookie from '@fastify/cookie';
 import fastifyWebsocket from '@fastify/websocket';
 import fastifyMultipart from '@fastify/multipart';
 import { config } from './config.js';
-import { checkPassword, issueToken, verifyToken, redeemSsoToken } from './auth.js';
+import { checkPassword, fromCard, issueToken, verifyToken, redeemSsoToken } from './auth.js';
 import {
   listSessions,
   createSession,
@@ -138,7 +138,7 @@ const PUBLIC_PATHS = new Set([
 
 function isAuthed(req) {
   const token = req.cookies?.[config.cookieName];
-  return verifyToken(token);
+  return !fromCard(req.headers) && verifyToken(token);
 }
 
 // Clickjacking protection: only same-origin (plus any operator-allowlisted origins,

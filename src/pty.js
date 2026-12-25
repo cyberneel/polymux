@@ -21,8 +21,7 @@ const ALT_SCREEN_RE = /\x1b\[\?(?:1049|1047|47)[hl]/g;
 
 // Handle a websocket that bridges the browser terminal to `tmux attach`.
 export function attachHandler(socket, req) {
-  const cookieHeader = req.headers.cookie;
-  if (!isRequestAuthed(cookieHeader)) {
+  if (!isRequestAuthed(req.headers)) {
     socket.close(4401, 'unauthorized');
     return;
   }
@@ -192,7 +191,7 @@ function heartbeat(socket) {
 // UI at the smallest one's size, and the pane's own TUI is one of them. 4409 = no Neovim there
 // (any more), and the browser falls back to the terminal.
 export async function nvimHandler(socket, req) {
-  if (!isRequestAuthed(req.headers.cookie)) { socket.close(4401, 'unauthorized'); return; }
+  if (!isRequestAuthed(req.headers)) { socket.close(4401, 'unauthorized'); return; }
   const session = new URL(req.url, 'http://localhost').searchParams.get('session');
   if (!isManagedName(session)) { socket.close(4400, 'invalid session'); return; }
   try { socket._socket?.setNoDelay?.(true); } catch { /* */ }

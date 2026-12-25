@@ -73,9 +73,18 @@ export async function redeemSsoToken(token) {
   }
 }
 
-// Extract and verify the auth cookie from a raw Cookie header (used at ws upgrade).
-export function isRequestAuthed(rawCookieHeader) {
-  if (!rawCookieHeader) return false;
+// Did a sandboxed page (a card Friday designed) send this? Cards may use the internet, and Firefox sends our cookie
+// along with what they ask for, so a cookie on such a request signs nobody in. Our own pages are same-origin, the
+// hub's frames are navigations. Chromium's sockets carry no Sec-Fetch headers, hence the origin.
+export function fromCard(h) {
+  return (h['sec-fetch-site'] === 'cross-site' && ['cors', 'no-cors', 'websocket'].includes(h['sec-fetch-mode']))
+    || (h.origin === 'null' && h['sec-fetch-site'] !== 'same-origin');
+}
+
+// Extract and verify the auth cookie from a request's headers (used at ws upgrade).
+export function isRequestAuthed(headers) {
+  const rawCookieHeader = headers.cookie;
+  if (!rawCookieHeader || fromCard(headers)) return false;
   const pairs = rawCookieHeader.split(';');
   for (const pair of pairs) {
     const idx = pair.indexOf('=');
