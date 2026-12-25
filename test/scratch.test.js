@@ -1,13 +1,13 @@
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, readFileSync, readlinkSync, symlinkSync, lstatSync, renameSync, readdirSync, existsSync, rmSync, truncateSync, utimesSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, readFileSync, readlinkSync, symlinkSync, lstatSync, renameSync, readdirSync, existsSync, rmSync, truncateSync, utimesSync, statSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const root = mkdtempSync(join(tmpdir(), 'pmx-scratch-'));
 process.env.CLAUDE_CODE_TMPDIR = root;
-const { scratchEnv, scratchName, listScratch, deleteScratch, moveScratch, relink, cleanupRequest, startCleanupRequests, takeCleanupRequest, SCRATCH_ROOT } = await import('../src/scratch.js');
+const { scratchEnv, ownTmp, tmpToDisk, scratchName, listScratch, deleteScratch, moveScratch, relink, cleanupRequest, startCleanupRequests, takeCleanupRequest, SCRATCH_ROOT } = await import('../src/scratch.js');
 test.after(() => rmSync(root, { recursive: true, force: true }));
 
 const TMPFS = 0x01021994, EXT4 = 0xef53;
@@ -26,6 +26,10 @@ test('sessions keep their scratchpad in a folder nothing clears', () => {
   mkdirSync(join(from, scratchName(id)), { recursive: true });
   assert.equal(env({}, disk(EXT4, EXT4), id, from), "CLAUDE_CODE_TMPDIR='/tmp' ");
   assert.equal(env({}, disk(EXT4, EXT4), 'another', from), pads);
+  // Codex and agy have no scratchpad: each session gets a temp folder of its own.
+  const own = `ccdeck-own-${process.pid}`, dir = `/var/tmp/polymux-${process.getuid()}/${own}`;
+  assert.equal(scratchEnv(null, { env: {}, fsType: disk(TMPFS, EXT4), own }), `${pads}TMPDIR=${dir} `);
+  rmSync(dir, { recursive: true });
 });
 
 test('scratch is listed by conversation and a running one is never deleted', async () => {
@@ -135,15 +139,20 @@ test('a session is asked to clean up with a message, once, and only when it is w
 
   mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
   let used = 0.9, asks = 0;
+  const own = tmpToDisk() && ownTmp(`ccdeck-test-${process.pid}`); // null where /tmp is a disk already
+  if (own) { assert.equal(statSync(own).mode & 0o777, 0o700); writeFileSync(join(own, 'big'), ''); truncateSync(join(own, 'big'), 600 * 2 ** 20); }
   const pass = async (ms) => { const n = asks; mock.timers.tick(ms); while (asks === n) await new Promise(setImmediate); for (let i = 0; i < 200; i++) await new Promise(setImmediate); };
-  startCleanupRequests(async () => [{ kind: 'claude', liveSessionId: id }], async () => { asks++; return [{ used }]; });
+  startCleanupRequests(async () => [{ kind: 'codex', name: `ccdeck-test-${process.pid}`, liveSessionId: 'cx' }, { kind: 'shell', name: 'sh' }, { kind: 'claude', liveSessionId: id }], async (kind) => { if (kind === 'claude') asks++; return [{ used }]; });
   await pass(30_000);
   assert.equal(takeCleanupRequest(id), null); // the plan is nearly used up
   used = 0.2;
   await pass(570_000);
   assert.match(takeCleanupRequest(id), /600 MB/);
   assert.equal(takeCleanupRequest(id), null);
-  await pass(600_000);
+  if (own) assert.match(takeCleanupRequest('cx'), new RegExp(`this session's temporary folder ${own} holds 600 MB`));
+  mock.timers.tick(600_000);
+  for (let i = 0; i < 400; i++) await new Promise(setImmediate);
   assert.equal(takeCleanupRequest(id), null);
+  if (own) rmSync(own, { recursive: true });
   mock.timers.reset();
 });

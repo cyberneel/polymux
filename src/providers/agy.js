@@ -6,7 +6,7 @@
 // the same handoff-aware toolset as Claude/Codex plus the CLI-agnostic surface.
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { config } from '../config.js';
@@ -99,16 +99,17 @@ export async function registerAgyMcp() {
   if (config.sessionBrowser) await pexec(bin[0], [...bin.slice(1), 'mcp', 'add', '--type', 'stdio', 'chrome', '--', ...chromeRun(), '--browser-url', config.browserCdp]).catch(() => {});
 }
 
-// Turn-telemetry hooks (see turn-telemetry.js). No per-launch hook flag either, so like the MCP
-// they persist to agy's global hooks.json — merged in under our own name, the user's own hooks
-// left as-is. agy hooks must print a JSON object, hence `echo {}`.
+// Turn hooks: the start may be answered with a line for the turn (a request to clean up, scratch.js);
+// with telemetry on, start and end also give per-turn RAM/CPU. No per-launch hook flag either, so like
+// the MCP they persist to agy's global hooks.json — merged in under our own name, the user's own hooks
+// left as-is. An agy outside Polymux runs them too, and gets `{}`: nothing to add.
 const AGY_HOOKS_PATH = join(homedir(), '.gemini', 'config', 'hooks.json');
 export async function registerAgyHooks() {
-  if (!turnTelemetry()) return;
+  if (!turnTelemetry() && !(await stat(dirname(dirname(AGY_HOOKS_PATH))).catch(() => null))) return; // no agy here
   let cur = {};
   try { cur = JSON.parse(await readFile(AGY_HOOKS_PATH, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') return; } // unparseable → don't touch it
-  const h = (ev) => [{ type: 'command', command: `${hookCurl('agy', ev)}; echo {}`, timeout: 5 }];
-  const want = { PreInvocation: h('PreInvocation'), Stop: h('Stop') };
+  const h = (ev) => [{ type: 'command', command: hookCurl('agy', ev, true), timeout: 5 }];
+  const want = { PreInvocation: h('PreInvocation'), ...(turnTelemetry() && { Stop: h('Stop') }) };
   if (JSON.stringify(cur['cc-deck-telemetry']) === JSON.stringify(want)) return;
   await mkdir(dirname(AGY_HOOKS_PATH), { recursive: true });
   await writeFile(AGY_HOOKS_PATH, JSON.stringify({ ...cur, 'cc-deck-telemetry': want }, null, 2));

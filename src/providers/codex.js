@@ -122,27 +122,29 @@ export const codex = {
     // today); read theirs and append if someone sets one.
     if (nudges.length) flags += ` -c ${sq(`developer_instructions=${JSON.stringify(nudges.join(' '))}`)}`;
     // Only once trusted: an untrusted hook stops the TUI on a "Hooks need review" modal.
-    if (turnTelemetry() && await (hooksTrusted ??= trustCodexHooks().catch(() => false))) flags += hookOverrides().map((o) => ` -c '${o}'`).join('');
+    if (await (hooksTrusted ??= trustCodexHooks().catch(() => false))) flags += hookOverrides().map((o) => ` -c '${o}'`).join('');
     return flags;
   },
 };
 
-// Turn-telemetry hooks, as `-c` overrides like the MCP. hookCurl is quote-free, so it nests in
-// the single-quoted flag.
+// Turn hooks, as `-c` overrides like the MCP: the start may be answered with a line for the message (a
+// request to clean up, scratch.js); with telemetry on, start and end also give per-turn RAM/CPU.
+// hookCurl is quote-free, so it nests in the single-quoted flag.
 let hooksTrusted = null; // Promise<boolean>, once per process
-const hookOverrides = () => ['UserPromptSubmit', 'Stop'].map((ev) => `hooks.${ev}=[{hooks=[{type="command",command="${hookCurl('codex')}"}]}]`);
+const hookCommands = () => ({ UserPromptSubmit: hookCurl('codex', '', true), ...(turnTelemetry() && { Stop: hookCurl('codex') }) });
+const hookOverrides = () => Object.entries(hookCommands()).map(([ev, cmd]) => `hooks.${ev}=[{hooks=[{type="command",command="${cmd}"}]}]`);
 
 // Codex only runs a hook whose exact definition is trusted: a hash persisted in the user's
-// config.toml, keyed per source (`-c` overrides included). Trust OUR two the way its TUI does —
+// config.toml, keyed per source (`-c` overrides included). Trust OURS the way its TUI does —
 // ask an app-server for their key+hash, write hooks.state — and nothing else. Not
 // --dangerously-bypass-hook-trust: that would also run any cloned repo's .codex hooks.
-// Resolves true once both are trusted; false (→ no hooks) on any failure.
+// Resolves true once they are trusted; false (→ no hooks) on any failure.
 async function trustCodexHooks() {
   const bin = config.codexCommand.split(/\s+/);
   const p = spawn(bin[0], [...bin.slice(1), ...hookOverrides().flatMap((o) => ['-c', o]), 'app-server'], { stdio: ['pipe', 'pipe', 'ignore'] });
   const pending = new Map();
-  let n = 0, buf = '';
-  const settle = () => { for (const r of pending.values()) r({}); pending.clear(); };
+  let n = 0, buf = '', gone = false;
+  const settle = () => { gone = true; for (const r of pending.values()) r({}); pending.clear(); };
   p.on('error', settle); p.on('close', settle); p.stdin.on('error', () => {});
   p.stdout.on('data', (d) => {
     buf += d;
@@ -150,16 +152,16 @@ async function trustCodexHooks() {
       try { const m = JSON.parse(buf.slice(0, i)); pending.get(m.id)?.(m); pending.delete(m.id); } catch { /* not ours */ }
     }
   });
-  const rpc = (method, params) => new Promise((res) => { pending.set(++n, res); p.stdin.write(JSON.stringify({ id: n, method, params }) + '\n'); });
-  const kill = setTimeout(() => p.kill(), 30_000);
+  const rpc = (method, params) => new Promise((res) => { if (gone) return res({}); pending.set(++n, res); p.stdin.write(JSON.stringify({ id: n, method, params }) + '\n'); });
+  const kill = setTimeout(() => p.kill(), 10_000);
   try {
     await rpc('initialize', { clientInfo: { name: 'polymux', version: '1' } });
     p.stdin.write('{"method":"initialized"}\n');
-    const ours = hookCurl('codex');
+    const ours = Object.values(hookCommands());
     const hooks = (await rpc('hooks/list', {})).result?.data?.flatMap((d) => d.hooks) ?? [];
-    const mine = hooks.filter((h) => h.source === 'sessionFlags' && h.command === ours);
+    const mine = hooks.filter((h) => h.source === 'sessionFlags' && ours.includes(h.command));
     const state = Object.fromEntries(mine.filter((h) => h.trustStatus !== 'trusted').map((h) => [h.key, { trusted_hash: h.currentHash }]));
-    if (mine.length !== 2) return false;
+    if (mine.length !== ours.length) return false;
     if (!Object.keys(state).length) return true;
     const w = await rpc('config/batchWrite', { edits: [{ keyPath: 'hooks.state', value: state, mergeStrategy: 'upsert' }] });
     return w.result?.status === 'ok';

@@ -5,7 +5,7 @@ import { resolve, join } from 'node:path';
 import crypto from 'node:crypto';
 import { config } from './config.js';
 import { getProvider, providerAvailable, DEFAULT_KIND, runsClaude } from './providers/index.js';
-import { scratchEnv } from './scratch.js';
+import { scratchEnv, OWN_TMP } from './scratch.js';
 import { ensureSlot } from './slots.js'; // slots.js imports this file back; both only call each other at run time
 
 const exec = promisify(execFile);
@@ -579,7 +579,7 @@ async function sendLaunch(name, provider, launch, { browser, resume } = {}) {
   // restores every session at once needs longer. The other CLIs ignore it.
   // Once the CLI quits, the pane's own tmux client marks the session (@ccdeck_exit): the boot
   // retries a launch that failed, and the UI offers Relaunch. `;` works in bash, zsh and fish.
-  const line = `${roEnv}${scratchEnv(resume)}${provider.launchEnv?.(name) || ''}POLYMUX_SESSION='${name}' COLORTERM=truecolor MCP_TIMEOUT=120000 ${launch}; tmux set-option @ccdeck_exit 1`;
+  const line = `${roEnv}${scratchEnv(resume, { own: OWN_TMP.has(provider.kind) && name })}${provider.launchEnv?.(name) || ''}POLYMUX_SESSION='${name}' COLORTERM=truecolor MCP_TIMEOUT=120000 ${launch}; tmux set-option @ccdeck_exit 1`;
   await tmux(['set-option', '-t', name, '-u', '@ccdeck_exit']).catch(() => {});
   await tmux(['send-keys', '-t', name, line, 'Enter']);
   return line;

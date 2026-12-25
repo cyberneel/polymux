@@ -22,16 +22,26 @@ const stat = (p) => { try { return lstatSync(p, { bigint: true }); } catch { ret
 
 // Env for a session's launch line. TMPDIR is for the throwaway files of what sessions run (and of
 // the other CLIs): off the RAM disk, but still the system's to clear (/var/tmp, after 30 days).
+// `own`: the session's name, for a CLI that has no scratchpad of its own (ownTmp).
 // A conversation resumed while its scratch is still in /tmp stays there until moveScratch gets to it.
-export function scratchEnv(resume, { env = process.env, fsType = fsTypeOf, from = TMP_PADS } = {}) {
+export function scratchEnv(resume, { env = process.env, fsType = fsTypeOf, from = TMP_PADS, own } = {}) {
   let out = '';
   if (!env.CLAUDE_CODE_TMPDIR) {
     mkdirSync(SCRATCH_ROOT, { recursive: true, mode: 0o700 });
     const root = resume && stat(join(from, scratchName(resume)))?.isDirectory() ? '/tmp' : SCRATCH_ROOT;
     out += `CLAUDE_CODE_TMPDIR='${root.replace(/'/g, "'\\''")}' `;
   }
-  if (tmpToDisk(env, fsType)) out += 'TMPDIR=/var/tmp ';
+  if (tmpToDisk(env, fsType)) out += `TMPDIR=${(own && ownTmp(own)) || '/var/tmp'} `;
   return out;
+}
+
+// A temp folder for one session, made if it isn't there: Codex and agy keep no scratchpad, so this is
+// how a session's files are told apart. Short on purpose: Chromium puts a socket in TMPDIR and won't
+// start when its path passes 107 characters.
+export function ownTmp(name) {
+  const mine = (d) => { mkdirSync(d, { recursive: true, mode: 0o700 }); const s = lstatSync(d); return s.isDirectory() && s.uid === process.getuid(); };
+  const root = `/var/tmp/polymux-${process.getuid()}`, dir = join(root, name);
+  try { return mine(root) && mine(dir) ? dir : null; } catch { return null; } // anyone can write to /var/tmp
 }
 
 // Whether sessions get /var/tmp as their temp folder: /tmp is in memory here and that one isn't.
@@ -224,11 +234,12 @@ export function startScratchMover(sessions, idle) {
 const ASK_KB = 500 * 1024, ASK_EVERY = 24 * 3_600_000, PLAN_TIGHT = 0.8;
 const ASKED = join(SCRATCH_ROOT, 'asked.json');
 const gb = (kb) => (kb < 1024 * 1024 ? `${Math.round(kb / 1024)} MB` : `${(kb / 1024 / 1024).toFixed(1)} GB`);
+export const OWN_TMP = new Set(['codex', 'agy']); // the CLIs without a scratchpad
 const requests = new Map(); // conversation id -> { text, sizeKb }
 let asked = null; // conversation id -> { at, sizeKb }
 
-// The request for one scratchpad, or null when there is nothing worth asking.
-export async function cleanupRequest(pad, last, now = Date.now()) {
+// The request for one folder, or null when there is nothing worth asking.
+export async function cleanupRequest(pad, last, now = Date.now(), what = 'your scratchpad') {
   const items = [];
   for (const e of await readdir(pad, { withFileTypes: true }).catch(() => [])) {
     const p = join(pad, e.name);
@@ -239,7 +250,7 @@ export async function cleanupRequest(pad, last, now = Date.now()) {
   if (last) last.sizeKb = Math.min(last.sizeKb, sizeKb); // it cleaned up: count growth from there
   if (sizeKb < (last?.sizeKb ?? 0) + ASK_KB || now - (last?.at ?? 0) < ASK_EVERY) return null;
   const big = items.sort((a, b) => b.sizeKb - a.sizeKb).slice(0, 5).map((i) => `${JSON.stringify(i.name)} ${gb(i.sizeKb)}`).join(', ');
-  return { sizeKb, text: `Automatic note from Polymux, not from the user: your scratchpad holds ${gb(sizeKb)} (biggest: ${big}). Do the user's request first, as if this note weren't here. Once it's done, if you know of files there that you made and can make again (frames, renders, caches, copies, build output), delete them in one command. Keep results, anything the user may want, anything still in use, and anything you aren't sure about. Don't go looking through files to decide; if nothing is clearly disposable, leave it all. Mention it in one short line at most.` };
+  return { sizeKb, text: `Automatic note from Polymux, not from the user: ${what} holds ${gb(sizeKb)} (biggest: ${big}). Do the user's request first, as if this note weren't here. Once it's done, if you know of files there that you made and can make again (frames, renders, caches, copies, build output), delete them in one command. Keep results, anything the user may want, anything still in use, and anything you aren't sure about. Don't go looking through files to decide; if nothing is clearly disposable, leave it all. Mention it in one short line at most.` };
 }
 
 // What to add to this conversation's message, once.
@@ -252,21 +263,24 @@ export function takeCleanupRequest(sessionId) {
   return r.text;
 }
 
-// `plan()`: the Claude plan's windows, [{ used: 0-1 }], or null when unknown. Sizes are taken ahead of
-// time, so a message never waits for them.
+// `plan(kind)`: that CLI's plan windows, [{ used: 0-1 }], or null when unknown or it has none. Sizes are
+// taken ahead of time, so a message never waits for them.
 export function startCleanupRequests(sessions, plan) {
   const pass = async () => {
     asked ??= await readFile(ASKED, 'utf8').then(JSON.parse).catch(() => ({}));
-    const tight = (await plan().catch(() => null))?.some((w) => w.used >= PLAN_TIGHT);
     const next = new Map();
-    if (!tight) {
-      for (const s of await sessions()) {
-        const id = s.liveSessionId;
-        if (!id || (s.kind || 'claude') !== 'claude') continue; // Publik's messages cost money
+    for (const s of await sessions()) {
+      const id = s.liveSessionId, kind = s.kind || 'claude';
+      if (!id) continue;
+      let r;
+      if (OWN_TMP.has(kind)) {
+        const dir = tmpToDisk() && ownTmp(s.name); // also puts it back, should the system have cleared it away
+        r = dir && await cleanupRequest(dir, asked[id], Date.now(), `this session's temporary folder ${dir}`);
+      } else {
         const name = scratchName(id), dir = stat(join(PADS, name)) ? PADS : TMP_PADS;
-        const r = await cleanupRequest(join(dir, name, 'scratchpad'), asked[id]);
-        if (r) next.set(id, r);
+        r = await cleanupRequest(join(dir, name, 'scratchpad'), asked[id]);
       }
+      if (r && !(await plan(kind).catch(() => null))?.some((w) => w.used >= PLAN_TIGHT)) next.set(id, r);
     }
     requests.clear();
     for (const [id, r] of next) requests.set(id, r);

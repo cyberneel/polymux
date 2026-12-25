@@ -11,6 +11,7 @@ process.env.HOME = dir;
 process.env.POLYMUX_ROOTS = dir;
 process.env.POLYMUX_TMUX_SOCKET = `ccdeck-swap-${process.pid}`;
 process.env.POLYMUX_TURN_TELEMETRY = 'off';
+process.env.TMPDIR = dir; // no per-session folder in the real /var/tmp
 // Stands in for a CLI: logs its argv and each line typed into it, behind a prompt Polymux knows.
 writeFileSync(join(dir, 'cli.cjs'), `
 const fs = require('fs'); const log = (l) => fs.appendFileSync(${JSON.stringify(dir)} + '/cli.log', l + '\\n');

@@ -22,6 +22,11 @@ test('browser wiring: the installed chrome tool runs without npx, a bare box kee
   assert.equal(args.at(-2), '--browser-url');
 });
 
+test('a Codex that will not start does not hold up its session, and gets no hooks', { timeout: 20_000 }, async () => {
+  config.codexCommand = 'false';
+  assert.ok(!(await codex.wireFlags()).includes('hooks.'));
+});
+
 test('a Codex session gets the same browser and instructions, each flag one shell argument', async () => {
   Object.assign(config, { sessionBrowser: false, sessionMcp: false });
   assert.ok(!(await codex.wireFlags()).includes('mcp_servers.chrome'));

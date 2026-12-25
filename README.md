@@ -562,10 +562,15 @@ place, so old paths keep working. Sessions in the *default*, *accept edits* and 
 before using scratch through that link, so theirs moves when they're closed. It stops moving when less
 than 10 GB of disk would be left.
 
-When a Claude session's scratchpad passes 500 MB, Polymux asks it to delete what it can make again. The
-request rides along with your next message to it, so no session is woken for it, and it isn't sent while
-your plan is over 80% used. It's repeated only after a day, and only if another 500 MB has piled up.
-Sessions started before this was added get it once they're restarted.
+Codex and Gemini keep no scratchpad, so each of their sessions gets a temp folder of its own,
+`/var/tmp/polymux-<uid>/<session>`. Files there survive a reboot; the system clears what's unused for 30 days.
+
+When a session's scratchpad or temp folder passes 500 MB, Polymux asks it to delete what it can make again.
+The request rides along with your next message to it, so no session is woken for it, and it isn't sent while
+that CLI's plan is over 80% used. It's repeated only after a day, and only if another 500 MB has piled up. On
+Publik, which has no plan, the extra step costs a little money. Sessions started before this was added get
+it once they're restarted. The request is added by a hook: for Codex, Polymux marks that one hook as trusted in
+`~/.codex/config.toml`; for Gemini it adds the hook to `~/.gemini/config/hooks.json`, next to any of yours.
 
 **Remember:** changes to `.env` need `systemctl --user restart polymux`; changes to `src/client/*`
 need `npm run build` first. With `KillMode=process`, restarts no longer disturb running sessions.
