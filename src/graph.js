@@ -14,7 +14,7 @@ export function isSessionId(id) {
 // session UUID, so the match is unique). Optionally biased by a known cwd.
 export async function findTranscriptFile(sessionId, cwd) {
   if (cwd) {
-    const guess = join(PROJECTS_DIR, cwd.replace(/\//g, '-'), `${sessionId}.jsonl`);
+    const guess = join(PROJECTS_DIR, cwd.replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`);
     try { await access(guess); return guess; } catch { /* fall through */ }
   }
   let dirs;
@@ -258,7 +258,7 @@ async function graphHere(sessionId, cwd) {
     title: deriveTitle(entries),
     // Latest cwd that still encodes to this project dir (a moved repo keeps the dir name,
     // so the first cwd can point at a path that no longer exists), else the first.
-    cwd: entries.findLast((e) => e.cwd && e.cwd.replace(/\//g, '-') === basename(dirname(file)))?.cwd
+    cwd: entries.findLast((e) => e.cwd && e.cwd.replace(/[^a-zA-Z0-9]/g, '-') === basename(dirname(file)))?.cwd
       || entries.find((e) => e.cwd)?.cwd || '',
     gitBranch: entries.find((e) => e.gitBranch)?.gitBranch || '',
     nodes: out,

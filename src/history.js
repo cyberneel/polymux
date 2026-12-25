@@ -13,7 +13,7 @@ const PROJECTS_DIR = join(homedir(), '.claude', 'projects');
 // whole project directories (the dir itself or any subdirectory) without reading
 // a single transcript — and before the result cap, so excluded churn can't push
 // real sessions out of the list.
-const EXCLUDED_ENCODED = config.excludeDirs.map((d) => d.replace(/\//g, '-'));
+const EXCLUDED_ENCODED = config.excludeDirs.map((d) => d.replace(/[^a-zA-Z0-9]/g, '-'));
 export function isExcludedProjectDir(name) {
   return EXCLUDED_ENCODED.some((enc) => name === enc || name.startsWith(enc + '-'));
 }
@@ -52,7 +52,7 @@ async function readTailTitles(file, size, bytes = 49152) {
   for (const line of text.split('\n')) {
     // Latest cwd that still encodes to this project dir: a repo moved from a/b-c to
     // a/b/c keeps the same dir name, so the head's (old) cwd no longer exists.
-    for (const m of line.matchAll(/"cwd":"([^"]+)"/g)) if (m[1].replace(/\//g, '-') === enc) cwd = m[1];
+    for (const m of line.matchAll(/"cwd":"([^"]+)"/g)) if (m[1].replace(/[^a-zA-Z0-9]/g, '-') === enc) cwd = m[1];
     if (line.includes('"customTitle"')) {
       try { const v = JSON.parse(line).customTitle; if (v) customTitle = v; } catch { /* partial line */ }
     } else if (line.includes('"aiTitle"')) {
@@ -163,7 +163,7 @@ function isNoise(text) {
 const liveMetaCache = new Map();
 export async function claudeLiveMeta(cwd, sessionId) {
   if (!cwd || !isSessionId(sessionId)) return {};
-  const file = join(PROJECTS_DIR, cwd.replace(/\//g, '-'), `${sessionId}.jsonl`);
+  const file = join(PROJECTS_DIR, cwd.replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`);
   let s;
   try { s = await stat(file); } catch { return {}; }
   const key = `${s.mtimeMs}:${s.size}`;

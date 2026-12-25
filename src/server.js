@@ -47,6 +47,7 @@ import { consumeNotesSeed, consumeNotesSeedMany, pendingCounts, readPending, rea
 const lineageIds = (s) => [s?.liveSessionId, s?.resumedFrom];
 import { captureSnapshot, restoreIfBoot, loadSnapshot } from './restore.js';
 import { startReachMonitor, fridayLinks } from './reach-emit.js';
+import { startScratchMover } from './scratch.js';
 import { loadQueue, startSlots, startReaper, queued, cancelQueued } from './slots.js';
 import { startSwaps, standIn, mergeBack, switching, prefs as autoPrefs, setPrefs as setAutoPrefs } from './swap.js';
 import { onHook, hookKey, startTurnTelemetry } from './turn-telemetry.js';
@@ -455,6 +456,10 @@ app.post('/api/sessions/:name/main', async (req, reply) => {
   }
 });
 
+// The status can be 10 s old (claude agents), so the screen has the last word: a turn shows
+// "esc to interrupt".
+const betweenTurns = async (s) => s.claudeStatus === 'idle' && !s.waitingFor && !/esc to (interrupt|cancel)/i.test(await capturePane(s.name, 0));
+
 // Its CLI quit (sessions show `exited`), or it's idle and the user wants it restarted (Restart: a
 // newer CLI is installed): launch it again in the same tile, on the conversation it last ran.
 app.post('/api/sessions/:name/relaunch', async (req, reply) => {
@@ -462,9 +467,8 @@ app.post('/api/sessions/:name/relaunch', async (req, reply) => {
     const all = await enrichedSessions();
     const s = all.find((x) => x.name === req.params.name);
     if (!s) return reply.code(404).send({ error: 'No such session' });
-    // Only between turns: a restart mid-turn would cut the turn off. The status can be 10 s old
-    // (claude agents), so the screen has the last word: a turn shows "esc to interrupt".
-    if (!s.exited && (s.claudeStatus !== 'idle' || s.waitingFor || /esc to (interrupt|cancel)/i.test(await capturePane(s.name, 0))))
+    // A restart mid-turn would cut the turn off.
+    if (!s.exited && !await betweenTurns(s))
       return reply.code(409).send({ error: 'It is working. Restart it once it is idle.' });
     // On a stand-in (swap.js) the tag is the other engine's conversation: only its own last one fits.
     const resume = s.lastLive || (s.swap ? undefined : s.resumedFrom) || undefined;
@@ -993,7 +997,7 @@ restoreIfBoot()
     else if (r?.reason) app.log.info(`session restore skipped: ${r.reason}`);
   })
   .catch((e) => app.log.warn(`session restore failed: ${e.message}`))
-  .finally(() => { setInterval(() => captureSnapshot().catch(() => {}), 120_000); startSlots(); startReaper(); startSwaps(enrichedSessions); });
+  .finally(() => { setInterval(() => captureSnapshot().catch(() => {}), 120_000); startSlots(); startReaper(); startSwaps(enrichedSessions); startScratchMover(enrichedSessions, betweenTurns); });
 
 // Snapshot on graceful stop (systemctl stop / reboot) so nothing is lost.
 let ccdeckStopping = false;

@@ -2,25 +2,33 @@
 // default in /tmp: often a RAM disk (25 sessions had parked 13 GB there, most of it in swap), and
 // cleared by the system on a reboot or after ten idle days. Polymux points sessions at a folder on
 // disk that nothing clears; the Storage window lists it, and only what's ticked there is deleted.
-import { mkdirSync, statfsSync } from 'node:fs';
-import { readdir, lstat, rm } from 'node:fs/promises';
+// What sessions already have in /tmp is moved there while they run (moveScratch, below).
+import { mkdirSync, statfsSync, lstatSync, renameSync, symlinkSync, rmSync } from 'node:fs';
+import { readdir, lstat, rm, readlink, readFile, mkdir, rename, unlink } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import './config.js'; // loads .env before the env read below
 
 export const SCRATCH_ROOT = process.env.CLAUDE_CODE_TMPDIR || join(homedir(), '.local', 'state', 'polymux', 'scratch');
-const PADS = join(SCRATCH_ROOT, `claude-${process.getuid?.() ?? 0}`, 's'); // Claude Code's own layout below the root
+const LAYOUT = join(`claude-${process.getuid?.() ?? 0}`, 's'); // Claude Code's own, below either root
+const PADS = join(SCRATCH_ROOT, LAYOUT);
+const TMP_PADS = join('/tmp', LAYOUT);
+const TMPFS = 0x01021994;
+const fsTypeOf = (dir) => statfsSync(dir).type;
+const stat = (p) => { try { return lstatSync(p, { bigint: true }); } catch { return null; } };
 
 // Env for a session's launch line. TMPDIR is for the throwaway files of what sessions run (and of
 // the other CLIs): off the RAM disk, but still the system's to clear (/var/tmp, after 30 days).
-export function scratchEnv(env = process.env, fsType = (dir) => statfsSync(dir).type) {
+// A conversation resumed while its scratch is still in /tmp stays there until moveScratch gets to it.
+export function scratchEnv(resume, { env = process.env, fsType = fsTypeOf, from = TMP_PADS } = {}) {
   let out = '';
   if (!env.CLAUDE_CODE_TMPDIR) {
     mkdirSync(SCRATCH_ROOT, { recursive: true, mode: 0o700 });
-    out += `CLAUDE_CODE_TMPDIR='${SCRATCH_ROOT.replace(/'/g, "'\\''")}' `;
+    const root = resume && stat(join(from, scratchName(resume)))?.isDirectory() ? '/tmp' : SCRATCH_ROOT;
+    out += `CLAUDE_CODE_TMPDIR='${root.replace(/'/g, "'\\''")}' `;
   }
-  const TMPFS = 0x01021994;
   try { if (!env.TMPDIR && fsType('/tmp') === TMPFS && fsType('/var/tmp') !== TMPFS) out += 'TMPDIR=/var/tmp '; } catch { /* no such folder here */ }
   return out;
 }
@@ -50,7 +58,7 @@ export async function listScratch() {
   return out.sort((a, b) => b.sizeKb - a.sizeKb);
 }
 
-export async function deleteScratch(names, protectedIds, result) {
+export async function deleteScratch(names, protectedIds, result, from = TMP_PADS) {
   const inUse = new Set([...protectedIds].map(scratchName));
   for (const name of names) {
     if (!/^\d{12}$/.test(name)) { result.errors.push(`${name}: invalid name`); continue; }
@@ -58,7 +66,146 @@ export async function deleteScratch(names, protectedIds, result) {
     try {
       const { sizeKb } = await measure(join(PADS, name));
       await rm(join(PADS, name), { recursive: true });
+      if (stat(join(from, name))?.isSymbolicLink()) await unlink(join(from, name)); // a dangling one would break a resume
       result.deleted += 1; result.freedKb += sizeKb;
     } catch (e) { result.errors.push(`${name}: ${e.code || e.message}`); }
   }
+}
+
+// ---- moving scratch off the RAM disk, under running sessions ----
+// Copy a folder to disk while its session works, then, in a moment when the session is idle and no
+// process is in the folder, put a link to the copy in its place: every old path keeps working. The
+// RAM copy goes only once each of its files is on disk.
+const MIN_FREE = 10 * 2 ** 30; // leave the disk this much
+
+// Everything under dir: relative path -> lstat.
+async function walk(dir) {
+  const out = new Map();
+  for (const e of await readdir(dir, { withFileTypes: true, recursive: true })) {
+    const p = join(e.parentPath, e.name), s = await lstat(p, { bigint: true }).catch(() => null);
+    if (s && !s.isSocket()) out.set(p.slice(dir.length + 1), s);
+  }
+  return out;
+}
+const same = (a, b) => !!b && (a.isDirectory() ? b.isDirectory() : (a.mode === b.mode && a.size === b.size && a.mtimeNs === b.mtimeNs));
+// GNU cp, for links, modes and sparse files; idle priority, so it waits for everyone else's disk use.
+const cp = (...args) => new Promise((res) => execFile('nice', ['-n', '19', 'ionice', '-c', '3', 'cp', '-a', ...args], (err) => res(!err)));
+
+// Make `copy` an exact copy of `src`; true when it is one. A file cut short by a restart differs,
+// so it is copied again.
+async function mirror(src, copy) {
+  await mkdir(copy, { recursive: true, mode: 0o700 });
+  const a = await walk(src);
+  for (const [p, s] of await walk(copy)) if (!same(s, a.get(p))) await rm(join(copy, p), { recursive: true, force: true });
+  await cp('-u', `${src}/.`, copy); // its exit code says less than the comparison
+  const [now, b] = [await walk(src), await walk(copy)];
+  return [...now].every(([p, s]) => same(s, b.get(p)));
+}
+
+// The scratch folders (names) some process works in: its cwd or program is there, a file open, or a
+// socket bound. Only this user's processes can be read, and only they can be in there.
+async function foldersInUse(from) {
+  const used = new Set();
+  const see = (t) => { if (t?.startsWith(`${from}/`)) used.add(t.slice(from.length + 1).split('/')[0]); };
+  for (const pid of (await readdir('/proc')).filter((p) => /^\d+$/.test(p))) {
+    const fds = await readdir(`/proc/${pid}/fd`).catch(() => null);
+    if (!fds) continue;
+    for (const l of ['cwd', 'exe', ...fds.map((f) => `fd/${f}`)]) see(await readlink(`/proc/${pid}/${l}`).catch(() => ''));
+  }
+  for (const l of (await readFile('/proc/net/unix', 'utf8').catch(() => '')).split('\n')) see(l.split(' ').at(-1));
+  return used;
+}
+
+// The RAM copy left by a move: save what was still written to it (or what a second folder of the
+// same name had), then free it.
+async function settle(name, from, to) {
+  const old = join(from, `.${name}.old`), dest = join(to, name);
+  if (!stat(join(from, name))) symlinkSync(dest, join(from, name)); // stopped between the two renames
+  for (const [p, s] of await walk(old)) {
+    const d = stat(join(dest, p));
+    if (d && (s.isDirectory() || same(s, d) || d.mtimeNs > s.mtimeNs)) continue;
+    if (s.isDirectory()) { await mkdir(join(dest, p), { recursive: true }); continue; }
+    const tmp = join(dest, `${p}.polymux-move`);
+    await mkdir(dirname(tmp), { recursive: true });
+    if (!await cp('-T', join(old, p), tmp)) throw new Error(`could not copy ${p}`);
+    await rename(tmp, join(dest, p));
+  }
+  if ((await foldersInUse(from)).has(`.${name}.old`)) return; // next time
+  await rm(old, { recursive: true });
+}
+
+// One pass. `ready(name)`: may this folder be swapped right now? Returns what was moved.
+export async function moveScratch(ready, { from = TMP_PADS, to = PADS, minFree = MIN_FREE } = {}) {
+  const moved = [];
+  await mkdir(to, { recursive: true, mode: 0o700 });
+  for (const entry of await readdir(from).catch(() => [])) {
+    try {
+      const left = /^\.(\d{12})\.old$/.exec(entry)?.[1];
+      if (left) { await settle(left, from, to); continue; }
+      const src = join(from, entry), copy = join(to, `.${entry}.copy`), dest = join(to, entry);
+      if (!/^\d{12}$/.test(entry) || !stat(src)?.isDirectory() || stat(join(from, `.${entry}.old`))) continue;
+      const { sizeKb, mtime } = await measure(src);
+      if (!mtime) continue; // nothing in it
+      const free = statfsSync(to);
+      if (free.bavail * free.bsize - sizeKb * 1024 < minFree) continue;
+      // A busy session's folder is copied once, ahead of time, so its idle moment needs only the changes.
+      if (!await ready(entry) && stat(copy)) continue;
+      const known = stat(dest); // a second folder for this conversation: settle() merges the two
+      if (!known && !await mirror(src, copy)) continue;
+      if ((await foldersInUse(from)).has(entry) || !await ready(entry)) continue; // the scan takes a second: ask last
+      // From here to the last rename nothing else runs in this process: microseconds.
+      if (!known) renameSync(copy, dest);
+      const link = join(from, `.${entry}.link`);
+      rmSync(link, { force: true });
+      symlinkSync(dest, link);
+      renameSync(src, join(from, `.${entry}.old`));
+      renameSync(link, src);
+      moved.push({ name: entry, sizeKb });
+      await settle(entry, from, to);
+    } catch (e) { console.warn(`[polymux] scratch ${entry}: ${e.message}`); }
+  }
+  return moved;
+}
+
+// Put back the /tmp link of an open conversation: a reboot or the system's cleanup takes it, and the
+// conversation still names files by that path.
+export function relink(sessionId, { from = TMP_PADS, to = PADS } = {}) {
+  const name = scratchName(sessionId);
+  if (!stat(join(to, name)) || stat(join(from, name)) || stat(join(from, `.${name}.old`))) return;
+  mkdirSync(from, { recursive: true, mode: 0o700 });
+  symlinkSync(join(to, name), join(from, name));
+}
+
+async function openElsewhere(name) {
+  const dir = join(homedir(), '.claude', 'sessions'); // Claude Code's registry of running ones, <pid>.json
+  for (const f of await readdir(dir).catch(() => [])) {
+    if (!stat(`/proc/${parseInt(f, 10)}`)) continue;
+    const id = await readFile(join(dir, f), 'utf8').then((t) => JSON.parse(t).sessionId, () => null);
+    if (id && scratchName(id) === name) return true;
+  }
+  return false;
+}
+
+// `sessions()`: the open sessions. `idle(s)`: is it between turns, asked right before a swap?
+export function startScratchMover(sessions, idle) {
+  try { if (process.env.CLAUDE_CODE_TMPDIR || fsTypeOf('/tmp') !== TMPFS) return; } catch { return; }
+  mkdirSync(PADS, { recursive: true, mode: 0o700 });
+  if (fsTypeOf(PADS) === TMPFS) return;
+  const ready = async (name) => {
+    const s = (await sessions()).find((x) => [x.liveSessionId, x.lastLive, x.resumedFrom].some((id) => id && scratchName(id) === name));
+    // Through a link, Claude Code asks before it reads or writes scratch, except in these two modes.
+    if (s) return s.exited || (/^(auto|bypassPermissions)$/.test(s.mode) && await idle(s));
+    if (await openElsewhere(name)) return false; // a Claude Code outside Polymux: its mode isn't known
+    return Date.now() - (await measure(join(TMP_PADS, name))).mtime > 3_600_000;
+  };
+  let running = false;
+  const pass = async () => {
+    if (running) return;
+    running = true;
+    try {
+      for (const id of (await sessions()).map((s) => s.liveSessionId)) if (id) try { relink(id); } catch { /* next pass */ }
+      for (const m of await moveScratch(ready)) console.log(`[polymux] moved scratch ${m.name} (${Math.round(m.sizeKb / 1024)} MB) from the RAM disk to disk`);
+    } catch (e) { console.warn(`[polymux] scratch: ${e.message}`); } finally { running = false; }
+  };
+  setInterval(pass, 120_000).unref();
 }

@@ -556,7 +556,11 @@ restarts.
 survive a reboot and the system's temp cleanup, and don't sit in RAM. They stay until you delete them
 in **Storage & cleanup**, which shows the conversation each belongs to. Set `CLAUDE_CODE_TMPDIR` to
 keep them elsewhere. Where `/tmp` is a RAM disk, sessions also get `TMPDIR=/var/tmp` for throwaway
-files. A session that's already running moves over when it's relaunched.
+files, and Polymux moves scratch already in `/tmp` to disk by itself: it copies a session's folder while
+the session works, then, once the session is idle and nothing is running in the folder, leaves a link in its
+place, so old paths keep working. Sessions in the *default*, *accept edits* and *plan* modes would be asked
+before using scratch through that link, so theirs moves when they're closed. It stops moving when less
+than 10 GB of disk would be left.
 
 **Remember:** changes to `.env` need `systemctl --user restart polymux`; changes to `src/client/*`
 need `npm run build` first. With `KillMode=process`, restarts no longer disturb running sessions.

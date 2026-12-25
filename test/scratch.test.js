@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, readFileSync, readlinkSync, symlinkSync, lstatSync, renameSync, readdirSync, existsSync, rmSync, truncateSync, utimesSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const root = mkdtempSync(join(tmpdir(), 'pmx-scratch-'));
 process.env.CLAUDE_CODE_TMPDIR = root;
-const { scratchEnv, scratchName, listScratch, deleteScratch, SCRATCH_ROOT } = await import('../src/scratch.js');
+const { scratchEnv, scratchName, listScratch, deleteScratch, moveScratch, relink, SCRATCH_ROOT } = await import('../src/scratch.js');
 test.after(() => rmSync(root, { recursive: true, force: true }));
 
 const TMPFS = 0x01021994, EXT4 = 0xef53;
@@ -14,11 +15,17 @@ const disk = (tmp, varTmp) => (dir) => (dir === '/tmp' ? tmp : varTmp);
 
 test('sessions keep their scratchpad in a folder nothing clears', () => {
   const pads = `CLAUDE_CODE_TMPDIR='${SCRATCH_ROOT}' `;
-  assert.equal(scratchEnv({}, disk(TMPFS, EXT4)), `${pads}TMPDIR=/var/tmp `);
-  assert.equal(scratchEnv({}, disk(EXT4, EXT4)), pads);
-  assert.equal(scratchEnv({}, disk(TMPFS, TMPFS)), pads); // /var/tmp gains nothing
-  assert.equal(scratchEnv({}, () => { throw new Error('ENOENT'); }), pads); // no /var/tmp here
-  assert.equal(scratchEnv({ CLAUDE_CODE_TMPDIR: '/data', TMPDIR: '/data' }, disk(TMPFS, EXT4)), ''); // the user's own choice
+  const env = (vars, fsType, resume, from) => scratchEnv(resume, { env: vars, fsType, from });
+  assert.equal(env({}, disk(TMPFS, EXT4)), `${pads}TMPDIR=/var/tmp `);
+  assert.equal(env({}, disk(EXT4, EXT4)), pads);
+  assert.equal(env({}, disk(TMPFS, TMPFS)), pads); // /var/tmp gains nothing
+  assert.equal(env({}, () => { throw new Error('ENOENT'); }), pads); // no /var/tmp here
+  assert.equal(env({ CLAUDE_CODE_TMPDIR: '/data', TMPDIR: '/data' }, disk(TMPFS, EXT4)), ''); // the user's own choice
+  // Resumed before its scratch was moved: it keeps the old place, or it would find its folder empty.
+  const from = join(root, 'old'), id = '1d3fbdd8-0713-4815-8262-d5e83a4f422b';
+  mkdirSync(join(from, scratchName(id)), { recursive: true });
+  assert.equal(env({}, disk(EXT4, EXT4), id, from), "CLAUDE_CODE_TMPDIR='/tmp' ");
+  assert.equal(env({}, disk(EXT4, EXT4), 'another', from), pads);
 });
 
 test('scratch is listed by conversation and a running one is never deleted', async () => {
@@ -32,9 +39,81 @@ test('scratch is listed by conversation and a running one is never deleted', asy
   }
   mkdirSync(join(pads, '000000000000', 'scratchpad'), { recursive: true }); // empty: not listed
   assert.deepEqual((await listScratch()).map((f) => [f.name, f.sizeKb]).sort(), [['463701980202', 2], ['644821183332', 2]]);
-  const r = { deleted: 0, freedKb: 0, errors: [] };
-  await deleteScratch([scratchName(live), scratchName(done), '../..'], new Set([live]), r);
+  const r = { deleted: 0, freedKb: 0, errors: [] }, from = join(root, 'ram');
+  mkdirSync(from);
+  symlinkSync(join(pads, scratchName(done)), join(from, scratchName(done))); // left by a move: goes along
+  await deleteScratch([scratchName(live), scratchName(done), '../..'], new Set([live]), r, from);
+  assert.deepEqual(readdirSync(from), []);
   assert.deepEqual([r.deleted, r.freedKb, r.errors.length], [1, 2, 2]);
   assert.ok(existsSync(join(pads, scratchName(live), 'scratchpad', 'a.txt')));
   assert.ok(!existsSync(join(pads, scratchName(done))));
+});
+
+// moveScratch on a pair of folders standing in for /tmp and the disk.
+const N = '000000000001';
+function pair(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'pmx-move-')), from = join(dir, 'ram'), to = join(dir, 'disk'), pad = join(from, N, 'scratchpad');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(pad, 'sub'), { recursive: true });
+  writeFileSync(join(pad, 'a.txt'), 'one');
+  writeFileSync(join(pad, 'sub', 'run.sh'), '#!/bin/sh', { mode: 0o755 });
+  symlinkSync('sub', join(pad, 'link'));
+  return { from, to, pad, opts: { from, to, minFree: 0 } };
+}
+const linux = { skip: process.platform !== 'linux' };
+
+test('scratch moves to disk under a running session, and every old path keeps working', linux, async (t) => {
+  const { from, to, pad, opts } = pair(t);
+  assert.deepEqual(await moveScratch(async () => false, opts), []); // busy: copied ahead, not swapped
+  assert.ok(lstatSync(join(from, N)).isDirectory());
+  appendFileSync(join(pad, 'a.txt'), ' two'); // it goes on working
+  rmSync(join(pad, 'sub', 'run.sh'));
+  writeFileSync(join(pad, 'sub', 'b.txt'), 'new');
+  assert.equal((await moveScratch(async () => true, opts))[0].name, N);
+  assert.equal(readlinkSync(join(from, N)), join(to, N));
+  assert.equal(readFileSync(join(pad, 'a.txt'), 'utf8'), 'one two');
+  assert.deepEqual(readdirSync(join(pad, 'link')), ['b.txt']); // a deleted file stays deleted, a link stays a link
+  assert.ok(lstatSync(join(to, N, 'scratchpad', 'link')).isSymbolicLink());
+  assert.deepEqual([readdirSync(from), readdirSync(to)], [[N], [N]]); // nothing left behind
+  assert.deepEqual(await moveScratch(async () => true, opts), []);
+  rmSync(join(from, N)); // a reboot
+  const id = '1d3fbdd8-0713-4815-8262-d5e83a4f422b';
+  renameSync(join(to, N), join(to, scratchName(id)));
+  relink(id, opts); relink(id, opts);
+  assert.equal(readFileSync(join(from, scratchName(id), 'scratchpad', 'a.txt'), 'utf8'), 'one two');
+});
+
+test('a folder some process is working in is left alone', linux, async (t) => {
+  const { from, pad, opts } = pair(t);
+  const p = spawn('sleep', ['30'], { cwd: join(pad, 'sub'), stdio: 'ignore' });
+  await new Promise((r) => p.once('spawn', r));
+  assert.deepEqual(await moveScratch(async () => true, opts), []);
+  assert.ok(lstatSync(join(from, N)).isDirectory());
+  p.kill(); await new Promise((r) => p.once('exit', r));
+  assert.equal((await moveScratch(async () => true, opts)).length, 1);
+});
+
+test('a move cut short loses nothing', linux, async (t) => {
+  const { from, to, pad, opts } = pair(t);
+  // Stopped while copying: a short file, newer than its original, is copied again.
+  await moveScratch(async () => false, opts);
+  truncateSync(join(to, `.${N}.copy`, 'scratchpad', 'a.txt'), 1);
+  // Not enough disk left: not touched.
+  assert.deepEqual(await moveScratch(async () => true, { ...opts, minFree: 2 ** 60 }), []);
+  await moveScratch(async () => true, opts);
+  assert.equal(readFileSync(join(pad, 'a.txt'), 'utf8'), 'one');
+  // Stopped between the two renames, with a file written at the last moment and one changed since.
+  rmSync(join(from, N));
+  const old = join(from, `.${N}.old`, 'scratchpad');
+  mkdirSync(old, { recursive: true });
+  writeFileSync(join(old, 'late.txt'), 'late');
+  writeFileSync(join(old, 'a.txt'), 'stale'); utimesSync(join(old, 'a.txt'), 1, 1);
+  await moveScratch(async () => true, opts);
+  assert.equal(readFileSync(join(pad, 'late.txt'), 'utf8'), 'late');
+  assert.equal(readFileSync(join(pad, 'a.txt'), 'utf8'), 'one');
+  assert.deepEqual(readdirSync(from), [N]);
+  // The conversation got a second folder in /tmp: the two are merged.
+  rmSync(join(from, N)); mkdirSync(pad, { recursive: true }); writeFileSync(join(pad, 'c.txt'), 'second');
+  await moveScratch(async () => true, opts);
+  assert.deepEqual(readdirSync(pad).sort(), ['a.txt', 'c.txt', 'late.txt', 'link', 'sub']);
 });
