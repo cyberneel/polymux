@@ -552,6 +552,11 @@ service's cgroup, so the default `control-group` kill would destroy every sessio
 `KillMode=process` stops only the node process and leaves tmux (and your sessions) running across
 restarts.
 
+**Scratch files:** where `/tmp` is a RAM disk (the systemd default), whatever sessions leave there
+fills RAM and swap. Polymux then starts them with `CLAUDE_CODE_TMPDIR` and `TMPDIR` set to `/var/tmp`,
+which is on disk and cleared of files unused for 30 days. Set either variable yourself to override it.
+A session that's already running moves over when it's relaunched.
+
 **Remember:** changes to `.env` need `systemctl --user restart polymux`; changes to `src/client/*`
 need `npm run build` first. With `KillMode=process`, restarts no longer disturb running sessions.
 To pull a new version, run `./update.sh` (see [Updating](#updating)): it rebuilds and restarts

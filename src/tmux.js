@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { statfsSync } from 'node:fs';
 import { stat, readdir, mkdir, readFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import crypto from 'node:crypto';
@@ -563,6 +564,16 @@ export async function createSession({ dir, title, resume, fork, seed, browser, k
   return name;
 }
 
+// Where /tmp is a RAM disk (tmpfs, the systemd default), everything a session leaves there holds
+// RAM or swap until it's deleted: 25 sessions had parked 13 GB. Point them at /var/tmp, which is on
+// disk (systemd clears what's unused for 30 days). Claude Code has its own variable for its
+// scratchpads; the other CLIs, and what sessions run, follow TMPDIR. One already set wins.
+export function scratchEnv(env = process.env, fsType = (dir) => statfsSync(dir).type) {
+  const TMPFS = 0x01021994;
+  try { if (fsType('/tmp') !== TMPFS || fsType('/var/tmp') === TMPFS) return ''; } catch { return ''; }
+  return ['CLAUDE_CODE_TMPDIR', 'TMPDIR'].filter((k) => !env[k]).map((k) => `${k}=/var/tmp `).join('');
+}
+
 // Launch the CLI inside the pane's login shell so the session survives if it exits.
 // Prefix COLORTERM=truecolor so it emits 24-bit color (diffs, highlights).
 async function sendLaunch(name, provider, launch, browser) {
@@ -578,7 +589,7 @@ async function sendLaunch(name, provider, launch, browser) {
   // restores every session at once needs longer. The other CLIs ignore it.
   // Once the CLI quits, the pane's own tmux client marks the session (@ccdeck_exit): the boot
   // retries a launch that failed, and the UI offers Relaunch. `;` works in bash, zsh and fish.
-  const line = `${roEnv}${provider.launchEnv?.(name) || ''}POLYMUX_SESSION='${name}' COLORTERM=truecolor MCP_TIMEOUT=120000 ${launch}; tmux set-option @ccdeck_exit 1`;
+  const line = `${roEnv}${scratchEnv()}${provider.launchEnv?.(name) || ''}POLYMUX_SESSION='${name}' COLORTERM=truecolor MCP_TIMEOUT=120000 ${launch}; tmux set-option @ccdeck_exit 1`;
   await tmux(['set-option', '-t', name, '-u', '@ccdeck_exit']).catch(() => {});
   await tmux(['send-keys', '-t', name, line, 'Enter']);
   return line;
