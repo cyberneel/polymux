@@ -115,6 +115,7 @@ function renderParked() {
   if (s?.outOfUsage && !providers) { providers = []; api('/api/config').then((c) => { providers = c.providers || []; renderParked(); }, () => { providers = null; }); }
   if (s?.swap && !providers) { providers = []; api('/api/config').then((c) => { providers = c.providers || []; renderParked(); }, () => { providers = null; }); }
   contEl.innerHTML = (s?.exited ? '<button class="burn-pill" data-relaunch="1" title="Its CLI quit. Start it again here, on the conversation it last ran.">Relaunch</button>' : '')
+    + (s?.outdated ? '<button class="burn-pill" data-relaunch="1" title="A newer version of its CLI is installed. Restart it here, on the same conversation, to use it.">Restart</button>' : '')
     + continueTargets(s, providers).map((t) => `<button class="burn-pill" data-kind="${esc(t.kind)}">Continue on ${esc(t.label)}</button>`).join('')
     + (s?.swap ? `<span class="faint" title="Its own plan ran out. It goes back with what was done once the plan resets.">${esc(swapText(s, providers))}</span><button class="burn-pill" data-back="1">${esc(backText(s, providers))}</button>` : '');
 }

@@ -552,6 +552,26 @@ service's cgroup, so the default `control-group` kill would destroy every sessio
 `KillMode=process` stops only the node process and leaves tmux (and your sessions) running across
 restarts.
 
+**Scratch files:** Claude's scratchpads live in `~/.local/state/polymux/scratch`, not `/tmp`, so they
+survive a reboot and the system's temp cleanup, and don't sit in RAM. They stay until you delete them
+in **Storage & cleanup**, which shows the conversation each belongs to. Set `CLAUDE_CODE_TMPDIR` to
+keep them elsewhere. Where `/tmp` is a RAM disk, sessions also get `TMPDIR=/var/tmp` for throwaway
+files, and Polymux moves scratch already in `/tmp` to disk by itself: it copies a session's folder while
+the session works, then, once the session is idle and nothing is running in the folder, leaves a link in its
+place, so old paths keep working. Sessions in the *default*, *accept edits* and *plan* modes would be asked
+before using scratch through that link, so theirs moves when they're closed. It stops moving when less
+than 10 GB of disk would be left.
+
+Codex and Gemini keep no scratchpad, so each of their sessions gets a temp folder of its own,
+`/var/tmp/polymux-<uid>/<session>`. Files there survive a reboot; the system clears what's unused for 30 days.
+
+When a session's scratchpad or temp folder passes 500 MB, Polymux asks it to delete what it can make again.
+The request rides along with your next message to it, so no session is woken for it, and it isn't sent while
+that CLI's plan is over 80% used. It's repeated only after a day, and only if another 500 MB has piled up. On
+Publik, which has no plan, the extra step costs a little money. Sessions started before this was added get
+it once they're restarted. The request is added by a hook: for Codex, Polymux marks that one hook as trusted in
+`~/.codex/config.toml`; for Gemini it adds the hook to `~/.gemini/config/hooks.json`, next to any of yours.
+
 **Remember:** changes to `.env` need `systemctl --user restart polymux`; changes to `src/client/*`
 need `npm run build` first. With `KillMode=process`, restarts no longer disturb running sessions.
 To pull a new version, run `./update.sh` (see [Updating](#updating)): it rebuilds and restarts

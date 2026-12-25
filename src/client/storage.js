@@ -53,6 +53,17 @@ export async function openStorage() {
       </div>${files.map((f) => fileRow(cat, f)).join('')}</div>`;
   };
 
+  const scratchSection = (files) => files.length ? `<div class="st-sec"><div class="st-sec-head">
+        <label class="st-all"><input type="checkbox" class="st-selall"><span>Scratch files</span></label>
+        <span class="faint">${files.length}, ${kb(files.reduce((n, x) => n + x.sizeKb, 0))}. Kept until you delete them here.</span>
+      </div>${files.map((f) => {
+        const running = f.sessionId && liveIds.has(f.sessionId);
+        return `<label class="st-row ${running ? 'st-disabled' : ''}">
+          <input type="checkbox" data-cat="scratch" data-id="${escH(f.name)}" data-kb="${f.sizeKb}" ${running ? 'disabled' : ''}>
+          <span class="st-name">${escH(f.title || (f.sessionId ? `${f.sessionId.slice(0, 8)}…` : `${f.name} (conversation deleted)`))}</span>
+          <span class="faint st-rmeta">${running ? '<span class="gtag gtag-branch">running</span> ' : ''}${dt(f.mtime)}, ${kb(f.sizeKb)}</span></label>`;
+      }).join('')}</div>` : '';
+
   const transcriptSection = (groups) => {
     if (!groups.length) return '';
     const blocks = groups.map((g) => {
@@ -98,11 +109,12 @@ export async function openStorage() {
     try { [data, sess] = await Promise.all([gj('/api/storage'), gj('/api/sessions').catch(() => ({ sessions: [] }))]); }
     catch (e) { body.innerHTML = `<div class="graph-hint">Couldn’t load: ${escH(e.message)}</div>`; return; }
     liveIds = new Set();
-    (sess.sessions || []).forEach((s) => { if (s.liveSessionId) liveIds.add(s.liveSessionId); if (s.resumedFrom) liveIds.add(s.resumedFrom); });
+    (sess.sessions || []).forEach((s) => { if (s.liveSessionId) liveIds.add(s.liveSessionId); if (s.resumedFrom) liveIds.add(s.resumedFrom); if (s.lastLive) liveIds.add(s.lastLive); });
     const t = data.totals;
-    sub.textContent = `${t.transcriptCount} transcripts, ${data.handoffs.length} handoffs, ${data.caches.length} caches, ~${kb(t.handoffsKb + t.cachesKb + t.transcriptsKb)} total`;
+    sub.textContent = `${t.transcriptCount} transcripts, ${data.handoffs.length} handoffs, ${data.caches.length} caches, ${kb(t.scratchKb)} scratch, ~${kb(t.handoffsKb + t.cachesKb + t.transcriptsKb + t.scratchKb)} total`;
     body.innerHTML = fileSection('Context handoffs', 'handoffs', data.handoffs)
       + fileSection('Caches', 'caches', data.caches)
+      + scratchSection(data.scratch)
       + transcriptSection(data.transcripts);
     wire();
     updateSel();
@@ -113,7 +125,7 @@ export async function openStorage() {
     const checked = [...body.querySelectorAll('input[type=checkbox][data-id]:checked')];
     if (!checked.length) return;
     if (!confirm(`Permanently delete ${checked.length} item(s)? This can’t be undone.`)) return;
-    const payload = { handoffs: [], caches: [], transcripts: [] };
+    const payload = { handoffs: [], caches: [], transcripts: [], scratch: [] };
     checked.forEach((c) => payload[c.dataset.cat].push(c.dataset.id));
     delBtn.disabled = true; delBtn.textContent = 'Deleting…';
     try {

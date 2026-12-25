@@ -5,17 +5,26 @@
 // this session, so the user's global ~/.codex/config.toml isn't touched); the
 // read-only bearer is passed through the POLYMUX_RO env var (Codex only supports
 // an env-var bearer for HTTP MCP), which createSession exports on the launch line.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { config } from '../config.js';
+import { tmpToDisk } from '../scratch.js';
 import { enabled as turnTelemetry, hookCurl } from '../turn-telemetry.js';
 import { chromeRun, SESSION_NUDGE, BROWSER_NUDGE } from './claude.js';
 
 const UUID_RE = /^[0-9a-fA-F-]{36}$/;
 const rec = (l) => { try { return JSON.parse(l); } catch { return null; } };
 const sq = (s) => `'${s.replace(/'/g, "'\\''")}'`; // one shell argument
+// Codex 0.180 runs every session inside one shared background server, which then holds all the
+// conversation files open: a session's own process no longer shows which conversation it is,
+// and its status, Restart and resume all read that (agents.js). --no-daemon keeps each session's
+// server in its own process, as before. Asked of the installed codex: an older one rejects it.
+function noDaemon() {
+  const bin = config.codexCommand.split(/\s+/);
+  return /--no-daemon\b/.test(spawnSync(bin[0], [...bin.slice(1), '--help'], { encoding: 'utf8', timeout: 5000 }).stdout || '');
+}
 function badId() { const e = new Error('Invalid resume session id'); e.statusCode = 400; return e; }
 
 // The model Codex itself names to replace the pinned one it is retiring (models_cache.json's
@@ -49,6 +58,7 @@ export const codex = {
     if (config.codexApproval) args += ` -a ${config.codexApproval}`; // approval policy = its permission mode
     const next = codexSuccessor();
     if (next) args += ` -m ${sq(next)}`;
+    if (noDaemon()) args += ' --no-daemon';
     return args;
   },
 
@@ -105,31 +115,36 @@ export const codex = {
       flags += ` -c ${sq(`mcp_servers.chrome.command=${JSON.stringify(cmd)}`)} -c ${sq(`mcp_servers.chrome.args=${JSON.stringify([...args, '--browser-url', config.browserCdp])}`)} -c 'mcp_servers.chrome.startup_timeout_sec=30'`;
       if (mcp) nudges.push(BROWSER_NUDGE); // the nudge is about Polymux's tab broker
     }
+    // Codex gets TMPDIR but writes /tmp by name all the same (seen on 0.180). Only alongside the others,
+    // so that a deck without them still leaves the user's own instructions alone.
+    if (nudges.length && tmpToDisk()) nudges.push('Put temporary files in $TMPDIR, never in /tmp: on this machine /tmp is held in memory.');
     // ponytail: this replaces a developer_instructions set in the user's own config.toml (none
     // today); read theirs and append if someone sets one.
     if (nudges.length) flags += ` -c ${sq(`developer_instructions=${JSON.stringify(nudges.join(' '))}`)}`;
     // Only once trusted: an untrusted hook stops the TUI on a "Hooks need review" modal.
-    if (turnTelemetry() && await (hooksTrusted ??= trustCodexHooks().catch(() => false))) flags += hookOverrides().map((o) => ` -c '${o}'`).join('');
+    if (await (hooksTrusted ??= trustCodexHooks().catch(() => false))) flags += hookOverrides().map((o) => ` -c '${o}'`).join('');
     return flags;
   },
 };
 
-// Turn-telemetry hooks, as `-c` overrides like the MCP. hookCurl is quote-free, so it nests in
-// the single-quoted flag.
+// Turn hooks, as `-c` overrides like the MCP: the start may be answered with a line for the message (a
+// request to clean up, scratch.js); with telemetry on, start and end also give per-turn RAM/CPU.
+// hookCurl is quote-free, so it nests in the single-quoted flag.
 let hooksTrusted = null; // Promise<boolean>, once per process
-const hookOverrides = () => ['UserPromptSubmit', 'Stop'].map((ev) => `hooks.${ev}=[{hooks=[{type="command",command="${hookCurl('codex')}"}]}]`);
+const hookCommands = () => ({ UserPromptSubmit: hookCurl('codex', '', true), ...(turnTelemetry() && { Stop: hookCurl('codex') }) });
+const hookOverrides = () => Object.entries(hookCommands()).map(([ev, cmd]) => `hooks.${ev}=[{hooks=[{type="command",command="${cmd}"}]}]`);
 
 // Codex only runs a hook whose exact definition is trusted: a hash persisted in the user's
-// config.toml, keyed per source (`-c` overrides included). Trust OUR two the way its TUI does —
+// config.toml, keyed per source (`-c` overrides included). Trust OURS the way its TUI does —
 // ask an app-server for their key+hash, write hooks.state — and nothing else. Not
 // --dangerously-bypass-hook-trust: that would also run any cloned repo's .codex hooks.
-// Resolves true once both are trusted; false (→ no hooks) on any failure.
+// Resolves true once they are trusted; false (→ no hooks) on any failure.
 async function trustCodexHooks() {
   const bin = config.codexCommand.split(/\s+/);
   const p = spawn(bin[0], [...bin.slice(1), ...hookOverrides().flatMap((o) => ['-c', o]), 'app-server'], { stdio: ['pipe', 'pipe', 'ignore'] });
   const pending = new Map();
-  let n = 0, buf = '';
-  const settle = () => { for (const r of pending.values()) r({}); pending.clear(); };
+  let n = 0, buf = '', gone = false;
+  const settle = () => { gone = true; for (const r of pending.values()) r({}); pending.clear(); };
   p.on('error', settle); p.on('close', settle); p.stdin.on('error', () => {});
   p.stdout.on('data', (d) => {
     buf += d;
@@ -137,16 +152,16 @@ async function trustCodexHooks() {
       try { const m = JSON.parse(buf.slice(0, i)); pending.get(m.id)?.(m); pending.delete(m.id); } catch { /* not ours */ }
     }
   });
-  const rpc = (method, params) => new Promise((res) => { pending.set(++n, res); p.stdin.write(JSON.stringify({ id: n, method, params }) + '\n'); });
-  const kill = setTimeout(() => p.kill(), 30_000);
+  const rpc = (method, params) => new Promise((res) => { if (gone) return res({}); pending.set(++n, res); p.stdin.write(JSON.stringify({ id: n, method, params }) + '\n'); });
+  const kill = setTimeout(() => p.kill(), 10_000);
   try {
     await rpc('initialize', { clientInfo: { name: 'polymux', version: '1' } });
     p.stdin.write('{"method":"initialized"}\n');
-    const ours = hookCurl('codex');
+    const ours = Object.values(hookCommands());
     const hooks = (await rpc('hooks/list', {})).result?.data?.flatMap((d) => d.hooks) ?? [];
-    const mine = hooks.filter((h) => h.source === 'sessionFlags' && h.command === ours);
+    const mine = hooks.filter((h) => h.source === 'sessionFlags' && ours.includes(h.command));
     const state = Object.fromEntries(mine.filter((h) => h.trustStatus !== 'trusted').map((h) => [h.key, { trusted_hash: h.currentHash }]));
-    if (mine.length !== 2) return false;
+    if (mine.length !== ours.length) return false;
     if (!Object.keys(state).length) return true;
     const w = await rpc('config/batchWrite', { edits: [{ keyPath: 'hooks.state', value: state, mergeStrategy: 'upsert' }] });
     return w.result?.status === 'ok';

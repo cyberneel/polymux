@@ -15,7 +15,8 @@ export const hookKey = () => createHmac('sha256', config.secret).update('turn-ho
 // The hook command, shared by all three CLIs. Quote-free on purpose: it's spliced into a
 // single-quoted `-c` TOML override (codex) and JSON (agy). Engine/event ride in headers because
 // agy's hook payload names neither.
-export const hookCurl = (engine, event) => `curl -s -m 2 -o /dev/null -H Content-Type:application/json -H X-Turn-Key:${hookKey()} -H X-Turn-Engine:${engine}${event ? ` -H X-Turn-Event:${event}` : ''} --data-binary @- http://127.0.0.1:${config.port}/api/turn-hook || true`;
+// `out`: print the answer, which the CLI adds to the message (-f: never an error page; agy wants some JSON either way).
+export const hookCurl = (engine, event, out) => `curl -s -m 2 ${out ? '-f' : '-o /dev/null'} -H Content-Type:application/json -H X-Turn-Key:${hookKey()} -H X-Turn-Engine:${engine}${event ? ` -H X-Turn-Event:${event}` : ''} --data-binary @- http://127.0.0.1:${config.port}/api/turn-hook || ${out ? 'echo {}' : 'true'}`;
 
 const turns = new Map(); // session/conversation id -> { engine, t0, mem0, cpu0, peak }
 const queue = [];

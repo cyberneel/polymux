@@ -81,7 +81,7 @@ const PLANS = {
     return some(agyWindows((await exec(bin, [...args, '--print', '/usage'], { timeout: 30_000 })).stdout));
   }, 3 * 60_000),
 };
-const plan = (kind) => (PLANS[kind] ? PLANS[kind]().catch(() => null) : Promise.resolve(null));
+export const plan = (kind) => (PLANS[kind] ? PLANS[kind]().catch(() => null) : Promise.resolve(null));
 
 // A limit notice counts while its CLI's plan reads spent or can't tell, or while it's fresh (the
 // plan readings lag a minute): an old notice with the plan back stays put instead of carrying on

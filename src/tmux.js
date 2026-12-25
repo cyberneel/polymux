@@ -5,6 +5,7 @@ import { resolve, join } from 'node:path';
 import crypto from 'node:crypto';
 import { config } from './config.js';
 import { getProvider, providerAvailable, DEFAULT_KIND, runsClaude } from './providers/index.js';
+import { scratchEnv, OWN_TMP } from './scratch.js';
 import { ensureSlot } from './slots.js'; // slots.js imports this file back; both only call each other at run time
 
 const exec = promisify(execFile);
@@ -552,7 +553,7 @@ export async function createSession({ dir, title, resume, fork, seed, browser, k
     if (provider.kind !== 'shell') await tmux(['send-keys', '-t', name, launch, 'Enter']);
     return name;
   }
-  const line = await sendLaunch(name, provider, launch, browser);
+  const line = await sendLaunch(name, provider, launch, { browser, resume: fork ? null : resume });
   // Once Claude has booted: name a fresh titled session (so the name shows in
   // Claude and `claude --resume`) and/or type a seed prompt. Background.
   // /rename is a Claude slash command — only send it for providers that have it.
@@ -565,7 +566,7 @@ export async function createSession({ dir, title, resume, fork, seed, browser, k
 
 // Launch the CLI inside the pane's login shell so the session survives if it exits.
 // Prefix COLORTERM=truecolor so it emits 24-bit color (diffs, highlights).
-async function sendLaunch(name, provider, launch, browser) {
+async function sendLaunch(name, provider, launch, { browser, resume } = {}) {
   launch += await provider.wireFlags({ browser }); // Polymux MCP + shared browser
   // Export the read-only MCP bearer so Codex's `-c bearer_token_env_var=POLYMUX_RO`
   // can read it (Codex's HTTP MCP only takes an env-var bearer). Harmless for the
@@ -578,7 +579,7 @@ async function sendLaunch(name, provider, launch, browser) {
   // restores every session at once needs longer. The other CLIs ignore it.
   // Once the CLI quits, the pane's own tmux client marks the session (@ccdeck_exit): the boot
   // retries a launch that failed, and the UI offers Relaunch. `;` works in bash, zsh and fish.
-  const line = `${roEnv}${provider.launchEnv?.(name) || ''}POLYMUX_SESSION='${name}' COLORTERM=truecolor MCP_TIMEOUT=120000 ${launch}; tmux set-option @ccdeck_exit 1`;
+  const line = `${roEnv}${scratchEnv(resume, { own: OWN_TMP.has(provider.kind) && name })}${provider.launchEnv?.(name) || ''}POLYMUX_SESSION='${name}' COLORTERM=truecolor MCP_TIMEOUT=120000 ${launch}; tmux set-option @ccdeck_exit 1`;
   await tmux(['set-option', '-t', name, '-u', '@ccdeck_exit']).catch(() => {});
   await tmux(['send-keys', '-t', name, line, 'Enter']);
   return line;
@@ -602,7 +603,7 @@ export async function relaunch(name, { kind, resume, tag, seed, swap }) {
   await tmux(['set-option', '-t', name, '@ccdeck_kind', provider.kind]);
   await tmux(['set-option', '-t', name, ...(tag ? ['@ccdeck_resume', tag] : ['-u', '@ccdeck_resume'])]);
   await tmux(['set-option', '-t', name, ...(swap ? ['@ccdeck_swap', JSON.stringify(swap)] : ['-u', '@ccdeck_swap'])]);
-  const line = await sendLaunch(name, provider, launch);
+  const line = await sendLaunch(name, provider, launch, { resume });
   return { booted: scheduleBoot(name, { seed, provider, line }).catch(() => {}) }; // settles once the seed is in
 }
 

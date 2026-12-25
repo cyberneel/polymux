@@ -32,7 +32,7 @@ import {
 import { registerDevice, apnsEnabled } from './apns.js';
 import { attachHandler, nvimHandler } from './pty.js';
 import { initServer } from './tmux.js';
-import { attachAgents } from './agents.js';
+import { attachAgents, cliOutdated } from './agents.js';
 import { listHistory, cliHistory, keepCliTitles, claudeLiveMeta } from './history.js';
 import { buildGraph, buildThread } from './graph.js';
 import { runHandoff } from './handoff.js';
@@ -47,8 +47,9 @@ import { consumeNotesSeed, consumeNotesSeedMany, pendingCounts, readPending, rea
 const lineageIds = (s) => [s?.liveSessionId, s?.resumedFrom];
 import { captureSnapshot, restoreIfBoot, loadSnapshot } from './restore.js';
 import { startReachMonitor, fridayLinks } from './reach-emit.js';
+import { startScratchMover, startCleanupRequests, takeCleanupRequest } from './scratch.js';
 import { loadQueue, startSlots, startReaper, queued, cancelQueued } from './slots.js';
-import { startSwaps, standIn, mergeBack, switching, prefs as autoPrefs, setPrefs as setAutoPrefs } from './swap.js';
+import { startSwaps, plan, standIn, mergeBack, switching, prefs as autoPrefs, setPrefs as setAutoPrefs } from './swap.js';
 import { onHook, hookKey, startTurnTelemetry } from './turn-telemetry.js';
 
 // Active sessions enriched with each one's live Claude status (busy/idle/waiting),
@@ -68,7 +69,10 @@ async function enrichedSessions() {
       if (m.mode) s.mode = m.mode;
       s.noteCount = countNotes(notes, lineageIds(s));
     }));
-    for (const s of sessions) s.switching = switching(s); // moving to or from a stand-in (swap.js)
+    for (const s of sessions) {
+      s.switching = switching(s); // moving to or from a stand-in (swap.js)
+      s.outdated = !s.exited && !!s.liveSessionId && cliOutdated(s.panePid); // a newer CLI is installed: Restart
+    }
   } catch { /* degrade */ }
   return sessions;
 }
@@ -219,6 +223,13 @@ app.post('/api/turn-hook', async (req, reply) => {
   const k = Buffer.from(String(req.headers['x-turn-key'] || '')), want = Buffer.from(hookKey());
   if (k.length !== want.length || !timingSafeEqual(k, want)) return reply.code(401).send();
   onHook(req.body, { engine: req.headers['x-turn-engine'], event: req.headers['x-turn-event'] });
+  // agy has no hook for a message, only one before each model call: the turn's first is call 0.
+  if (req.headers['x-turn-engine'] === 'agy') {
+    const text = req.headers['x-turn-event'] === 'PreInvocation' && !req.body?.invocationNum && takeCleanupRequest(req.body?.conversationId);
+    return text ? { injectSteps: [{ systemMessage: { systemMessage: text } }] } : {};
+  }
+  const ask = req.body?.hook_event_name === 'UserPromptSubmit' && takeCleanupRequest(req.body.session_id);
+  if (ask) return { suppressOutput: true, hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: ask } };
   return reply.code(204).send();
 });
 
@@ -452,13 +463,20 @@ app.post('/api/sessions/:name/main', async (req, reply) => {
   }
 });
 
-// Its CLI quit (sessions show `exited`): launch it again in the same tile, on the conversation
-// it last ran. A crash days later, or a launch that kept failing at boot.
+// The status can be 10 s old (claude agents), so the screen has the last word: a turn shows
+// "esc to interrupt".
+const betweenTurns = async (s) => s.claudeStatus === 'idle' && !s.waitingFor && !/esc to (interrupt|cancel)/i.test(await capturePane(s.name, 0));
+
+// Its CLI quit (sessions show `exited`), or it's idle and the user wants it restarted (Restart: a
+// newer CLI is installed): launch it again in the same tile, on the conversation it last ran.
 app.post('/api/sessions/:name/relaunch', async (req, reply) => {
   try {
     const all = await enrichedSessions();
     const s = all.find((x) => x.name === req.params.name);
-    if (!s?.exited) return reply.code(409).send({ error: 'Its CLI is still running' });
+    if (!s) return reply.code(404).send({ error: 'No such session' });
+    // A restart mid-turn would cut the turn off.
+    if (!s.exited && !await betweenTurns(s))
+      return reply.code(409).send({ error: 'It is working. Restart it once it is idle.' });
     // On a stand-in (swap.js) the tag is the other engine's conversation: only its own last one fits.
     const resume = s.lastLive || (s.swap ? undefined : s.resumedFrom) || undefined;
     if (resume && all.some((x) => x !== s && x.liveSessionId === resume)) return reply.code(409).send({ error: 'That conversation is open in another session' });
@@ -757,9 +775,10 @@ app.post('/api/storage/delete', async (req, reply) => {
     for (const s of await enrichedSessions()) {
       if (s.liveSessionId) protectedIds.add(s.liveSessionId);
       if (s.resumedFrom) protectedIds.add(s.resumedFrom);
+      if (s.lastLive) protectedIds.add(s.lastLive); // its CLI has quit, but Relaunch reopens this one
     }
     return await deleteArtifacts(
-      { handoffs: b.handoffs || [], caches: b.caches || [], transcripts: b.transcripts || [] },
+      { handoffs: b.handoffs || [], caches: b.caches || [], transcripts: b.transcripts || [], scratch: b.scratch || [] },
       protectedIds,
     );
   } catch (err) {
@@ -985,7 +1004,7 @@ restoreIfBoot()
     else if (r?.reason) app.log.info(`session restore skipped: ${r.reason}`);
   })
   .catch((e) => app.log.warn(`session restore failed: ${e.message}`))
-  .finally(() => { setInterval(() => captureSnapshot().catch(() => {}), 120_000); startSlots(); startReaper(); startSwaps(enrichedSessions); });
+  .finally(() => { setInterval(() => captureSnapshot().catch(() => {}), 120_000); startSlots(); startReaper(); startSwaps(enrichedSessions); startScratchMover(enrichedSessions, betweenTurns); startCleanupRequests(enrichedSessions, plan); });
 
 // Snapshot on graceful stop (systemctl stop / reboot) so nothing is lost.
 let ccdeckStopping = false;

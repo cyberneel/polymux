@@ -11,6 +11,7 @@ process.env.HOME = dir;
 process.env.POLYMUX_ROOTS = dir;
 process.env.POLYMUX_TMUX_SOCKET = `ccdeck-swap-${process.pid}`;
 process.env.POLYMUX_TURN_TELEMETRY = 'off';
+process.env.TMPDIR = dir; // no per-session folder in the real /var/tmp
 // Stands in for a CLI: logs its argv and each line typed into it, behind a prompt Polymux knows.
 writeFileSync(join(dir, 'cli.cjs'), `
 const fs = require('fs'); const log = (l) => fs.appendFileSync(${JSON.stringify(dir)} + '/cli.log', l + '\\n');
@@ -73,7 +74,7 @@ test('stand-in and back keep the tile and the original conversation id', async (
     rate_limits: { primary: { used_percent: 100, resets_at: resets / 1000 }, secondary: { used_percent: 30, resets_at: resets / 1000 + 9e5 } } } }) + '\n');
   await standIn({ name, kind: 'codex', liveSessionId: main, transcript: '/x/rollout.jsonl', dir, title: 'Fix the parser' }, 'claude');
   await until(/line:.*rollout\.jsonl/);
-  assert.match(log(), /^argv:claude /m);
+  assert.match(log(), /^argv:claude\b/m);
   assert.doesNotMatch(log(), /argv:claude.*--resume/); // a fresh conversation: Codex's can't be resumed by Claude
   let [s] = await listSessions();
   assert.equal(s.name, name);

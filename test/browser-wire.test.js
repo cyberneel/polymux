@@ -9,6 +9,7 @@ process.env.HOME = mkdtempSync(join(tmpdir(), 'polymux-wire-'));
 const { claude } = await import('../src/providers/claude.js');
 const { codex } = await import('../src/providers/codex.js');
 const { config } = await import('../src/config.js');
+const { tmpToDisk } = await import('../src/scratch.js');
 
 test('browser wiring: the installed chrome tool runs without npx, a bare box keeps npx', async () => {
   const flags = await claude.wireFlags({ browser: true });
@@ -21,6 +22,11 @@ test('browser wiring: the installed chrome tool runs without npx, a bare box kee
   assert.equal(args.at(-2), '--browser-url');
 });
 
+test('a Codex that will not start does not hold up its session, and gets no hooks', { timeout: 20_000 }, async () => {
+  config.codexCommand = 'false';
+  assert.ok(!(await codex.wireFlags()).includes('hooks.'));
+});
+
 test('a Codex session gets the same browser and instructions, each flag one shell argument', async () => {
   Object.assign(config, { sessionBrowser: false, sessionMcp: false });
   assert.ok(!(await codex.wireFlags()).includes('mcp_servers.chrome'));
@@ -31,6 +37,8 @@ test('a Codex session gets the same browser and instructions, each flag one shel
   assert.equal(val('mcp_servers.chrome.command'), existsSync(bin) ? process.execPath : 'npx');
   assert.deepEqual(val('mcp_servers.chrome.args').slice(-2), ['--browser-url', config.browserCdp]);
   assert.match(val('developer_instructions'), /several Polymux sessions.*Polymux's broker.*NEVER navigate, click, or close a tab you did not open/);
+  // Named literally: the shell must not expand it. Only said where sessions do get another TMPDIR.
+  assert.equal(val('developer_instructions').includes('in $TMPDIR, never in /tmp'), tmpToDisk());
 });
 
 test('a Gemini session gets the shared browser only when it is switched on', async () => {
