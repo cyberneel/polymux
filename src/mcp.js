@@ -408,17 +408,24 @@ export function createMcpServer({ sessionControl = false, caller = '' } = {}) {
 
   server.registerTool('list_recent_sessions', {
     title: 'List recent Deep Sessions',
-    description: "List the user's most recent Deep Sessions (title, directory, date). Use to see what they've been working on lately.",
-    inputSchema: { limit: z.number().int().min(1).max(40).optional().describe('How many (default 15).') },
-  }, async ({ limit }) => {
-    const { sessions } = await listHistory();
+    description: "List the user's most recent Deep Sessions (title, directory, date). Use to see what they've been working on lately, or with query to find an older one by its title.",
+    inputSchema: {
+      limit: z.number().int().min(1).max(40).optional().describe('How many (default 15).'),
+      query: z.string().max(200).optional().describe('Only sessions with all of these words in the title, out of every past one. Quick: transcripts are not searched (search_sessions does that).'),
+    },
+  }, async ({ limit, query }) => {
+    const words = (query || '').toLowerCase().split(/\s+/).filter(Boolean);
+    const { sessions } = await listHistory({ all: words.length > 0 });
     // Friday-made sessions stay out of "what have I worked on", except the ones open on the
     // deck: the user sees those, and leaving them out read as Friday forgetting them.
     const [hidden, deck] = await Promise.all([proactiveSet(), deckTitles()]);
-    const top = sessions.filter((s) => deck.has(s.sessionId) || !hidden.has(s.sessionId)).slice(0, limit || 15);
+    const top = sessions.filter((s) => deck.has(s.sessionId) || !hidden.has(s.sessionId))
+      .map((s) => ({ ...s, title: redact(deck.get(s.sessionId) || s.title) }))
+      // Only what is shown is matched, so a query can't confirm a redacted part.
+      .filter((s) => words.every((w) => s.title.toLowerCase().includes(w))).slice(0, limit || 15);
     if (!top.length) return text('No past Deep Sessions found.');
     return text(top.map((s, i) =>
-      `${i + 1}. ${redact(deck.get(s.sessionId) || s.title)}\n   sessionId: ${s.sessionId}\n   dir: ${s.cwd || '?'}${s.gitBranch ? ' · ' + s.gitBranch : ''} · ${new Date(s.lastModified).toISOString().slice(0, 10)}`).join('\n\n'));
+      `${i + 1}. ${s.title}\n   sessionId: ${s.sessionId}\n   dir: ${s.cwd || '?'}${s.gitBranch ? ' · ' + s.gitBranch : ''} · ${new Date(s.lastModified).toISOString().slice(0, 10)}`).join('\n\n'));
   });
 
   server.registerTool('get_session_context', {

@@ -345,7 +345,7 @@ clients can work with your sessions. Three auth paths, three privilege levels:
 *Read + notes (every caller):*
 
 - `search_sessions` — keyword-search past transcripts; returns matching snippets (secrets redacted).
-- `list_recent_sessions` — most-recent sessions with title/dir/date.
+- `list_recent_sessions` — most-recent sessions with title/dir/date; `query` finds older ones by the words in their title.
 - `list_sessions` — currently **active** sessions with live, structured status (`running` / `waiting_input` / `idle` / `done`, plus `needs_input`, `last_activity`, `pending_notes`) — poll and diff to detect transitions (a session finishing, waiting on you, or exiting).
 - `get_session_context` — read a session as an AI `summary` (cached per latest message) or the tail of its `transcript`.
 - `save_session_summary` — leave a handoff note on a session's lineage (surfaces on next open/resume).

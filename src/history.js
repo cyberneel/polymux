@@ -70,8 +70,9 @@ function readHead(file) {
   return new Promise((resolve) => {
     let cwd = '', gitBranch = '', firstPrompt = '', customTitle = null, aiTitle = null, permissionMode = null, lines = 0;
     const r = () => resolve({ cwd, gitBranch, firstPrompt, customTitle, aiTitle, permissionMode });
-    const rl = createInterface({ input: createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity });
-    const finish = () => { rl.close(); r(); };
+    const input = createReadStream(file, { encoding: 'utf8' });
+    const rl = createInterface({ input, crlfDelay: Infinity });
+    const finish = () => { rl.close(); input.destroy(); r(); }; // closing rl alone leaves the file open
     rl.on('line', (line) => {
       if (!line) return;
       if (++lines > 400) return finish(); // head only, but scan all 400 (titles appear early)
@@ -95,18 +96,18 @@ function readHead(file) {
 // one-shot, not sessions anyone resumes, and they outnumber real ones ~6:1 — so they're
 // skipped before the result cap (else they push real sessions out, and a search can
 // "resume" a judge run whose prompt happens to name the session you meant).
-const headlessCache = new Map(); // file -> { key, headless }
+const headlessCache = new Map(); // file -> { key, headless: a Promise, so calls at the same time read it once }
 export function isHeadless(file, s) {
   const key = `${s.mtimeMs}:${s.size}`;
   const c = headlessCache.get(file);
   if (c && c.key === key) return c.headless;
-  return new Promise((resolve) => {
+  const headless = new Promise((resolve) => {
     let lines = 0, done = false;
     const input = createReadStream(file, { encoding: 'utf8' });
     const rl = createInterface({ input, crlfDelay: Infinity });
     const finish = (v) => {
       if (done) return;
-      done = true; headlessCache.set(file, { key, headless: v }); rl.close(); input.destroy(); resolve(v);
+      done = true; rl.close(); input.destroy(); resolve(v);
     };
     rl.on('line', (line) => {
       const m = line.match(/"entrypoint":"([^"]+)"/); // sdk-cli / sdk-ts / sdk-py; interactive = cli
@@ -116,21 +117,20 @@ export function isHeadless(file, s) {
     rl.on('close', () => finish(false));
     rl.on('error', () => finish(false));
   });
+  headlessCache.set(file, { key, headless });
+  return headless;
 }
 
-const metaCache = new Map(); // file -> { key, meta }
+const metaCache = new Map(); // file -> { key, meta: a Promise, as above }
 
 // Cheap cached meta (cwd, branch, title, mode) for one transcript: head + tail only,
 // keyed by mtime:size — so callers needing just a cwd don't full-parse a 300MB file.
 export async function transcriptMeta(file, s) {
   s = s || await stat(file);
   const key = `${s.mtimeMs}:${s.size}`;
-  let meta = metaCache.get(file);
-  if (!meta || meta.key !== key) {
-    meta = { key, ...(await extractMeta(file, s.size)) };
-    metaCache.set(file, meta);
-  }
-  return meta;
+  let c = metaCache.get(file);
+  if (!c || c.key !== key) metaCache.set(file, c = { key, meta: extractMeta(file, s.size) });
+  return c.meta;
 }
 
 async function extractMeta(file, size) {
@@ -175,7 +175,8 @@ export async function claudeLiveMeta(cwd, sessionId) {
   return meta;
 }
 
-export async function listHistory() {
+// The newest MAX_RESULTS, or with `all` every one (to match a title against).
+export async function listHistory({ all = false } = {}) {
   let projectDirs;
   try {
     projectDirs = await readdir(PROJECTS_DIR, { withFileTypes: true });
@@ -203,13 +204,16 @@ export async function listHistory() {
   }
 
   files.sort((a, b) => b.mtime - a.mtime);
-  const truncated = files.length > MAX_RESULTS;
-  const top = files.slice(0, MAX_RESULTS);
+  const top = all ? files : files.slice(0, MAX_RESULTS);
+  const truncated = files.length > top.length;
 
-  const sessions = await Promise.all(
-    top.map(async (f) => {
+  // A few files at a time: `all` on a cold cache opens hundreds, beside live terminals.
+  const sessions = [];
+  const queue = top.entries();
+  const read = async () => {
+    for (const [i, f] of queue) {
       const meta = await transcriptMeta(f.file, { mtimeMs: f.mtime, size: f.size });
-      return {
+      sessions[i] = {
         sessionId: f.id,
         cwd: meta.cwd || '',
         gitBranch: meta.gitBranch || '',
@@ -218,8 +222,9 @@ export async function listHistory() {
         lastModified: f.mtime,
         sizeKb: Math.round(f.size / 1024),
       };
-    }),
-  );
+    }
+  };
+  await Promise.all(Array.from({ length: 8 }, read));
 
   return { sessions, truncated, total: files.length };
 }
