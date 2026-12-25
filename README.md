@@ -562,6 +562,11 @@ place, so old paths keep working. Sessions in the *default*, *accept edits* and 
 before using scratch through that link, so theirs moves when they're closed. It stops moving when less
 than 10 GB of disk would be left.
 
+When a Claude session's scratchpad passes 500 MB, Polymux asks it to delete what it can make again. The
+request rides along with your next message to it, so no session is woken for it, and it isn't sent while
+your plan is over 80% used. It's repeated only after a day, and only if another 500 MB has piled up.
+Sessions started before this was added get it once they're restarted.
+
 **Remember:** changes to `.env` need `systemctl --user restart polymux`; changes to `src/client/*`
 need `npm run build` first. With `KillMode=process`, restarts no longer disturb running sessions.
 To pull a new version, run `./update.sh` (see [Updating](#updating)): it rebuilds and restarts

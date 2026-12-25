@@ -47,9 +47,9 @@ import { consumeNotesSeed, consumeNotesSeedMany, pendingCounts, readPending, rea
 const lineageIds = (s) => [s?.liveSessionId, s?.resumedFrom];
 import { captureSnapshot, restoreIfBoot, loadSnapshot } from './restore.js';
 import { startReachMonitor, fridayLinks } from './reach-emit.js';
-import { startScratchMover } from './scratch.js';
+import { startScratchMover, startCleanupRequests, takeCleanupRequest } from './scratch.js';
 import { loadQueue, startSlots, startReaper, queued, cancelQueued } from './slots.js';
-import { startSwaps, standIn, mergeBack, switching, prefs as autoPrefs, setPrefs as setAutoPrefs } from './swap.js';
+import { startSwaps, claudePlan, standIn, mergeBack, switching, prefs as autoPrefs, setPrefs as setAutoPrefs } from './swap.js';
 import { onHook, hookKey, startTurnTelemetry } from './turn-telemetry.js';
 
 // Active sessions enriched with each one's live Claude status (busy/idle/waiting),
@@ -223,6 +223,8 @@ app.post('/api/turn-hook', async (req, reply) => {
   const k = Buffer.from(String(req.headers['x-turn-key'] || '')), want = Buffer.from(hookKey());
   if (k.length !== want.length || !timingSafeEqual(k, want)) return reply.code(401).send();
   onHook(req.body, { engine: req.headers['x-turn-engine'], event: req.headers['x-turn-event'] });
+  const ask = req.body?.hook_event_name === 'UserPromptSubmit' && takeCleanupRequest(req.body.session_id);
+  if (ask) return { suppressOutput: true, hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: ask } };
   return reply.code(204).send();
 });
 
@@ -997,7 +999,7 @@ restoreIfBoot()
     else if (r?.reason) app.log.info(`session restore skipped: ${r.reason}`);
   })
   .catch((e) => app.log.warn(`session restore failed: ${e.message}`))
-  .finally(() => { setInterval(() => captureSnapshot().catch(() => {}), 120_000); startSlots(); startReaper(); startSwaps(enrichedSessions); startScratchMover(enrichedSessions, betweenTurns); });
+  .finally(() => { setInterval(() => captureSnapshot().catch(() => {}), 120_000); startSlots(); startReaper(); startSwaps(enrichedSessions); startScratchMover(enrichedSessions, betweenTurns); startCleanupRequests(enrichedSessions, claudePlan); });
 
 // Snapshot on graceful stop (systemctl stop / reboot) so nothing is lost.
 let ccdeckStopping = false;

@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, readFileSync, readlinkSync, symlinkSync, lstatSync, renameSync, readdirSync, existsSync, rmSync, truncateSync, utimesSync } from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -7,7 +7,7 @@ import { join } from 'node:path';
 
 const root = mkdtempSync(join(tmpdir(), 'pmx-scratch-'));
 process.env.CLAUDE_CODE_TMPDIR = root;
-const { scratchEnv, scratchName, listScratch, deleteScratch, moveScratch, relink, SCRATCH_ROOT } = await import('../src/scratch.js');
+const { scratchEnv, scratchName, listScratch, deleteScratch, moveScratch, relink, cleanupRequest, startCleanupRequests, takeCleanupRequest, SCRATCH_ROOT } = await import('../src/scratch.js');
 test.after(() => rmSync(root, { recursive: true, force: true }));
 
 const TMPFS = 0x01021994, EXT4 = 0xef53;
@@ -116,4 +116,34 @@ test('a move cut short loses nothing', linux, async (t) => {
   rmSync(join(from, N)); mkdirSync(pad, { recursive: true }); writeFileSync(join(pad, 'c.txt'), 'second');
   await moveScratch(async () => true, opts);
   assert.deepEqual(readdirSync(pad).sort(), ['a.txt', 'c.txt', 'late.txt', 'link', 'sub']);
+});
+
+test('a session is asked to clean up with a message, once, and only when it is worth it', async () => {
+  const id = '99999999-2222-4333-8444-555555555555', pad = join(root, `claude-${process.getuid?.() ?? 0}`, 's', scratchName(id), 'scratchpad');
+  const size = (mb) => { writeFileSync(join(pad, 'frames', 'a.png'), ''); truncateSync(join(pad, 'frames', 'a.png'), mb * 2 ** 20); }; // sparse
+  mkdirSync(join(pad, 'frames'), { recursive: true });
+  writeFileSync(join(pad, 'report.txt'), 'x');
+  const day = 24 * 3_600_000, now = Date.now();
+  size(400);
+  assert.equal(await cleanupRequest(pad), null); // small
+  size(600);
+  assert.match((await cleanupRequest(pad)).text, /holds 600 MB \(biggest: "frames\/" 600 MB/);
+  assert.equal(await cleanupRequest(pad, { at: now - 2 * day, sizeKb: 600 * 1024 }), null); // it kept them: no nagging
+  assert.ok(await cleanupRequest(pad, { at: now - 2 * day, sizeKb: 50 * 1024 }));
+  assert.equal(await cleanupRequest(pad, { at: now - day / 2, sizeKb: 50 * 1024 }), null); // asked today
+  assert.equal(await cleanupRequest(join(pad, 'nothing')), null);
+
+  mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  let used = 0.9, asks = 0;
+  const pass = async (ms) => { const n = asks; mock.timers.tick(ms); while (asks === n) await new Promise(setImmediate); for (let i = 0; i < 200; i++) await new Promise(setImmediate); };
+  startCleanupRequests(async () => [{ kind: 'claude', liveSessionId: id }], async () => { asks++; return [{ used }]; });
+  await pass(30_000);
+  assert.equal(takeCleanupRequest(id), null); // the plan is nearly used up
+  used = 0.2;
+  await pass(570_000);
+  assert.match(takeCleanupRequest(id), /600 MB/);
+  assert.equal(takeCleanupRequest(id), null);
+  await pass(600_000);
+  assert.equal(takeCleanupRequest(id), null);
+  mock.timers.reset();
 });

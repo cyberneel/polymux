@@ -5,6 +5,7 @@
 // What sessions already have in /tmp is moved there while they run (moveScratch, below).
 import { mkdirSync, statfsSync, lstatSync, renameSync, symlinkSync, rmSync } from 'node:fs';
 import { readdir, lstat, rm, readlink, readFile, mkdir, rename, unlink } from 'node:fs/promises';
+import { writeAtomic } from './atomic.js';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
@@ -208,4 +209,64 @@ export function startScratchMover(sessions, idle) {
     } catch (e) { console.warn(`[polymux] scratch: ${e.message}`); } finally { running = false; }
   };
   setInterval(pass, 120_000).unref();
+}
+
+// ---- asking sessions to clean up ----
+// The request goes in with the user's next message (server.js, /api/turn-hook), never as a turn of
+// its own: that would make an idle session read its whole conversation again, some ten times the
+// cost of the one step this adds to a turn that runs anyway. Asked again only after a day, and only
+// when the folder has grown as much again. Nothing is asked when the plan is nearly used up.
+const ASK_KB = 500 * 1024, ASK_EVERY = 24 * 3_600_000, PLAN_TIGHT = 0.8;
+const ASKED = join(SCRATCH_ROOT, 'asked.json');
+const gb = (kb) => (kb < 1024 * 1024 ? `${Math.round(kb / 1024)} MB` : `${(kb / 1024 / 1024).toFixed(1)} GB`);
+const requests = new Map(); // conversation id -> { text, sizeKb }
+let asked = null; // conversation id -> { at, sizeKb }
+
+// The request for one scratchpad, or null when there is nothing worth asking.
+export async function cleanupRequest(pad, last, now = Date.now()) {
+  const items = [];
+  for (const e of await readdir(pad, { withFileTypes: true }).catch(() => [])) {
+    const p = join(pad, e.name);
+    const sizeKb = e.isDirectory() ? (await measure(p)).sizeKb : Math.ceil(Number(stat(p)?.size ?? 0) / 1024);
+    items.push({ name: e.name + (e.isDirectory() ? '/' : ''), sizeKb });
+  }
+  const sizeKb = items.reduce((n, i) => n + i.sizeKb, 0);
+  if (last) last.sizeKb = Math.min(last.sizeKb, sizeKb); // it cleaned up: count growth from there
+  if (sizeKb < (last?.sizeKb ?? 0) + ASK_KB || now - (last?.at ?? 0) < ASK_EVERY) return null;
+  const big = items.sort((a, b) => b.sizeKb - a.sizeKb).slice(0, 5).map((i) => `${JSON.stringify(i.name)} ${gb(i.sizeKb)}`).join(', ');
+  return { sizeKb, text: `Automatic note from Polymux, not from the user: your scratchpad holds ${gb(sizeKb)} (biggest: ${big}). Do the user's request first, as if this note weren't here. Once it's done, if you know of files there that you made and can make again (frames, renders, caches, copies, build output), delete them in one command. Keep results, anything the user may want, anything still in use, and anything you aren't sure about. Don't go looking through files to decide; if nothing is clearly disposable, leave it all. Mention it in one short line at most.` };
+}
+
+// What to add to this conversation's message, once.
+export function takeCleanupRequest(sessionId) {
+  const r = requests.get(sessionId);
+  if (!r) return null;
+  requests.delete(sessionId);
+  asked[sessionId] = { at: Date.now(), sizeKb: r.sizeKb };
+  writeAtomic(ASKED, JSON.stringify(asked)).catch(() => {}); // lost: it's asked once more
+  return r.text;
+}
+
+// `plan()`: the Claude plan's windows, [{ used: 0-1 }], or null when unknown. Sizes are taken ahead of
+// time, so a message never waits for them.
+export function startCleanupRequests(sessions, plan) {
+  const pass = async () => {
+    asked ??= await readFile(ASKED, 'utf8').then(JSON.parse).catch(() => ({}));
+    const tight = (await plan().catch(() => null))?.some((w) => w.used >= PLAN_TIGHT);
+    const next = new Map();
+    if (!tight) {
+      for (const s of await sessions()) {
+        const id = s.liveSessionId;
+        if (!id || (s.kind || 'claude') !== 'claude') continue; // Publik's messages cost money
+        const name = scratchName(id), dir = stat(join(PADS, name)) ? PADS : TMP_PADS;
+        const r = await cleanupRequest(join(dir, name, 'scratchpad'), asked[id]);
+        if (r) next.set(id, r);
+      }
+    }
+    requests.clear();
+    for (const [id, r] of next) requests.set(id, r);
+  };
+  const run = () => pass().catch((e) => console.warn(`[polymux] scratch requests: ${e.message}`));
+  setTimeout(run, 30_000).unref(); // after a restart's own rush
+  setInterval(run, 600_000).unref();
 }

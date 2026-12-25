@@ -81,13 +81,15 @@ export const claude = {
       const cfg = { mcpServers: { chrome: { command: run[0], args: [...run.slice(1), '--browser-url', config.browserCdp] } } };
       try { await ensureDir(); await writeAtomic(BROWSER_MCP_PATH, JSON.stringify(cfg)); flags += ` --mcp-config ${BROWSER_MCP_PATH}`; if (config.sessionMcp) nudges.push(BROWSER_NUDGE); } catch { /* skip browser */ }
     }
-    if (turnTelemetry()) {
-      // Turn start/end → /api/turn-hook (per-turn RAM/CPU telemetry). -o /dev/null matters: a
-      // UserPromptSubmit hook's stdout is injected into the prompt. `|| true` = never block a turn.
+    {
+      // Turn start → /api/turn-hook, which may answer with a line for the message (a request to clean
+      // up scratch, scratch.js). With telemetry on, start and end also give per-turn RAM/CPU.
+      // `|| true` = never block a turn.
       // Per kind: Publik reuses this method (this = publik) and reports its turns as 'publik'.
-      const h = [{ hooks: [{ type: 'command', command: hookCurl(this.kind) }] }];
+      const hook = (out) => [{ hooks: [{ type: 'command', command: hookCurl(this.kind, '', out) }] }];
+      const hooks = { UserPromptSubmit: hook(true), ...(turnTelemetry() && { Stop: hook(false) }) };
       const file = this.kind === 'claude' ? TURN_HOOKS_PATH : TURN_HOOKS_PATH.replace('turn-hooks', `turn-hooks-${this.kind}`);
-      try { await ensureDir(); await writeAtomic(file, JSON.stringify({ hooks: { UserPromptSubmit: h, Stop: h } })); flags += ` --settings ${file}`; } catch { /* skip telemetry */ }
+      try { await ensureDir(); await writeAtomic(file, JSON.stringify({ hooks })); flags += ` --settings ${file}`; } catch { /* skip the hooks */ }
     }
     if (nudges.length) {
       const nudge = nudges.join(' ').replace(/'/g, "'\\''"); // shell-safe single quotes
