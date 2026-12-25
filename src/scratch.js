@@ -30,8 +30,13 @@ export function scratchEnv(resume, { env = process.env, fsType = fsTypeOf, from 
     const root = resume && stat(join(from, scratchName(resume)))?.isDirectory() ? '/tmp' : SCRATCH_ROOT;
     out += `CLAUDE_CODE_TMPDIR='${root.replace(/'/g, "'\\''")}' `;
   }
-  try { if (!env.TMPDIR && fsType('/tmp') === TMPFS && fsType('/var/tmp') !== TMPFS) out += 'TMPDIR=/var/tmp '; } catch { /* no such folder here */ }
+  if (tmpToDisk(env, fsType)) out += 'TMPDIR=/var/tmp ';
   return out;
+}
+
+// Whether sessions get /var/tmp as their temp folder: /tmp is in memory here and that one isn't.
+export function tmpToDisk(env = process.env, fsType = fsTypeOf) {
+  try { return !env.TMPDIR && fsType('/tmp') === TMPFS && fsType('/var/tmp') !== TMPFS; } catch { return false; } // no such folder here
 }
 
 // The folder name Claude Code gives a conversation's scratch: 12 digits from a hash of its id.

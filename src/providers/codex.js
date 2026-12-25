@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { config } from '../config.js';
+import { tmpToDisk } from '../scratch.js';
 import { enabled as turnTelemetry, hookCurl } from '../turn-telemetry.js';
 import { chromeRun, SESSION_NUDGE, BROWSER_NUDGE } from './claude.js';
 
@@ -114,6 +115,9 @@ export const codex = {
       flags += ` -c ${sq(`mcp_servers.chrome.command=${JSON.stringify(cmd)}`)} -c ${sq(`mcp_servers.chrome.args=${JSON.stringify([...args, '--browser-url', config.browserCdp])}`)} -c 'mcp_servers.chrome.startup_timeout_sec=30'`;
       if (mcp) nudges.push(BROWSER_NUDGE); // the nudge is about Polymux's tab broker
     }
+    // Codex gets TMPDIR but writes /tmp by name all the same (seen on 0.180). Only alongside the others,
+    // so that a deck without them still leaves the user's own instructions alone.
+    if (nudges.length && tmpToDisk()) nudges.push('Put temporary files in $TMPDIR, never in /tmp: on this machine /tmp is held in memory.');
     // ponytail: this replaces a developer_instructions set in the user's own config.toml (none
     // today); read theirs and append if someone sets one.
     if (nudges.length) flags += ` -c ${sq(`developer_instructions=${JSON.stringify(nudges.join(' '))}`)}`;
