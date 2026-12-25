@@ -73,7 +73,7 @@ test('stand-in and back keep the tile and the original conversation id', async (
     rate_limits: { primary: { used_percent: 100, resets_at: resets / 1000 }, secondary: { used_percent: 30, resets_at: resets / 1000 + 9e5 } } } }) + '\n');
   await standIn({ name, kind: 'codex', liveSessionId: main, transcript: '/x/rollout.jsonl', dir, title: 'Fix the parser' }, 'claude');
   await until(/line:.*rollout\.jsonl/);
-  assert.match(log(), /^argv:claude /m);
+  assert.match(log(), /^argv:claude\b/m);
   assert.doesNotMatch(log(), /argv:claude.*--resume/); // a fresh conversation: Codex's can't be resumed by Claude
   let [s] = await listSessions();
   assert.equal(s.name, name);

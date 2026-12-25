@@ -5,7 +5,7 @@
 // this session, so the user's global ~/.codex/config.toml isn't touched); the
 // read-only bearer is passed through the POLYMUX_RO env var (Codex only supports
 // an env-var bearer for HTTP MCP), which createSession exports on the launch line.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -16,6 +16,14 @@ import { chromeRun, SESSION_NUDGE, BROWSER_NUDGE } from './claude.js';
 const UUID_RE = /^[0-9a-fA-F-]{36}$/;
 const rec = (l) => { try { return JSON.parse(l); } catch { return null; } };
 const sq = (s) => `'${s.replace(/'/g, "'\\''")}'`; // one shell argument
+// Codex 0.180 runs every session inside one shared background server, which then holds all the
+// conversation files open: a session's own process no longer shows which conversation it is,
+// and its status, Restart and resume all read that (agents.js). --no-daemon keeps each session's
+// server in its own process, as before. Asked of the installed codex: an older one rejects it.
+function noDaemon() {
+  const bin = config.codexCommand.split(/\s+/);
+  return /--no-daemon\b/.test(spawnSync(bin[0], [...bin.slice(1), '--help'], { encoding: 'utf8', timeout: 5000 }).stdout || '');
+}
 function badId() { const e = new Error('Invalid resume session id'); e.statusCode = 400; return e; }
 
 // The model Codex itself names to replace the pinned one it is retiring (models_cache.json's
@@ -49,6 +57,7 @@ export const codex = {
     if (config.codexApproval) args += ` -a ${config.codexApproval}`; // approval policy = its permission mode
     const next = codexSuccessor();
     if (next) args += ` -m ${sq(next)}`;
+    if (noDaemon()) args += ' --no-daemon';
     return args;
   },
 
