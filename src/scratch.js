@@ -44,6 +44,12 @@ export function ownTmp(name) {
   try { return mine(root) && mine(dir) ? dir : null; } catch { return null; } // anyone can write to /var/tmp
 }
 
+// Where a session's own scratch files can be: Claude's scratchpad, by conversation; the others' folder.
+export const scratchDirs = (s) => (OWN_TMP.has(s.kind)
+  ? [`/var/tmp/polymux-${process.getuid?.() ?? 0}/${s.name}`]
+  : [s.swap?.main, s.liveSessionId, s.lastLive, s.resumedFrom].filter(Boolean)
+    .flatMap((id) => [PADS, TMP_PADS].map((r) => join(r, scratchName(id), 'scratchpad'))));
+
 // Whether sessions get /var/tmp as their temp folder: /tmp is in memory here and that one isn't.
 export function tmpToDisk(env = process.env, fsType = fsTypeOf) {
   try { return !env.TMPDIR && fsType('/tmp') === TMPFS && fsType('/var/tmp') !== TMPFS; } catch { return false; } // no such folder here

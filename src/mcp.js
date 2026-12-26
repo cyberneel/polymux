@@ -16,12 +16,14 @@ import { summarize } from './handoff.js';
 import { addNote, pendingCounts, countNotes, readPending, readPendingMany, consumeNotesSeed, consumeNotesSeedMany, markRead } from './notes.js';
 import { sendText, listSessions, capturePane, answerPrompt, relayText, openMenu, waitState, killSession, seedResult } from './tmux.js';
 import { startOrQueue, queued, cancelQueued } from './slots.js';
-import { PROVIDER_KINDS, DEFAULT_KIND, getProvider, providerAvailable, isPlain } from './providers/index.js';
+import { PROVIDER_KINDS, DEFAULT_KIND, getProvider, providerAvailable, isPlain, runsClaude } from './providers/index.js';
 import { attachAgents, deckStatus } from './agents.js';
 import { switching } from './swap.js';
 import { listTabs, claimTab, releaseTab } from './browser.js';
 import { proactiveSet } from './origin.js';
 import { writeAtomic } from './atomic.js';
+import { sendFiles, sentFiles } from './sent-files.js';
+import { scratchDirs } from './scratch.js';
 
 const exec = promisify(execFile);
 
@@ -371,7 +373,7 @@ export async function setFridayLink(l) {
 }
 // How a session works with Friday. Also the server's instructions, which Claude and Codex show even
 // while the tools themselves are deferred; agy only reads the tool's description.
-const FRIDAY_HOW = "Friday is the user's assistant and knows their tasks, projects, notes, calendars, decisions and past work, and already follows this session's progress. When you need any of that, ask Friday with polymux's ask_friday instead of asking the user to repeat it. Use this ask_friday, not another Friday connector: it tells Friday which session is asking. A change Friday proposes waits for the user's approval in Friday: tell the user, don't retry. The outcome comes back as a note (pending_notes).";
+const FRIDAY_HOW = "Friday is the user's assistant and knows their tasks, projects, notes, calendars, decisions and past work, and already follows this session's progress. When you need any of that, ask Friday with polymux's ask_friday instead of asking the user to repeat it. Use this ask_friday, not another Friday connector: it tells Friday which session is asking. A change Friday proposes waits for the user's approval in Friday: tell the user, don't retry. The outcome comes back as a note (pending_notes). When you make something the user should see (a picture, page, PDF, sheet or other document), send it with send_file: a path in your reply is text they can't open.";
 
 // `caller` goes along so Friday knows a session is asking, and which one, not the user.
 async function askFriday(args, caller) {
@@ -567,6 +569,21 @@ export function createMcpServer({ sessionControl = false, caller = '' } = {}) {
         conversationId: z.string().optional().describe('Continue an existing Friday conversation'),
       },
     }, (args) => askFriday(args, caller));
+    // Claude has SendUserFile for this, and Friday reads both (get_sent_files); Codex and agy have only this one.
+    if (caller) server.registerTool('send_file', {
+      title: 'Send the user a file',
+      description: "Show the user files you made, in Friday, with your report at the end of this turn: pictures inline, pages and PDFs as a card they can open, anything else as a download. Use it whenever you made something they should see (a screenshot, chart, mockup, web page, PDF, sheet or document), without being asked. Not for source code or logs. Files must be in your working folder or your own temporary folder.",
+      inputSchema: {
+        files: z.array(z.string().min(1).max(4096)).min(1).max(10).describe('Absolute paths, in the order to show them.'),
+        caption: z.string().max(500).optional().describe('One plain sentence on what they are.'),
+      },
+    }, async ({ files, caption }) => {
+      const me = (await liveSessions()).find((x) => x.name === caller);
+      const missing = await sendFiles(caller, me?.dir || homedir(), files, caption);
+      const n = files.length - missing.length;
+      return text([n && `${n} file${n > 1 ? 's' : ''} will show in Friday with your report when this turn ends.`,
+        missing.length && `ERROR: no such file: ${missing.join(', ')}`].filter(Boolean).join('\n'));
+    });
   }
 
   // Session-control tools (spawn/drive real claude processes) — only exposed to
@@ -782,6 +799,23 @@ export function createMcpServer({ sessionControl = false, caller = '' } = {}) {
         parts.push(recent.length ? 'recently modified files (last 24h):\n' + recent.join('\n') : '(not a git repo; no files modified in the last 24h)');
       }
       return text(redact(parts.join('\n\n')));
+    });
+
+    // For Friday, once a round is over. `roots` are the folders a sent file may come from: Friday checks.
+    server.registerTool('get_sent_files', {
+      title: 'Files a Deep Session sent the user',
+      description: 'Files an active Deep Session sent the user (send_file, or Claude\'s SendUserFile), oldest first. Returns JSON: { files: [{ path, caption, at }], roots: [folders they may come from] }.',
+      inputSchema: {
+        session_id: z.string().describe("A Claude session id, the Deep Session's name (from list_sessions), or its title."),
+        since: z.number().optional().describe('Only those sent after this time (ms since 1970).'),
+      },
+    }, async ({ session_id, since }) => {
+      const s = findLive(await liveSessions(), String(session_id || '').trim());
+      if (!s) return text(JSON.stringify({ files: [], roots: [] }));
+      const id = s.swap?.main || s.liveSessionId || s.resumedFrom;
+      const transcript = runsClaude(s.kind) && isSessionId(id) ? await findTranscriptFile(id, s.dir) : null;
+      const files = await sentFiles(s.name, transcript, since || 0);
+      return text(JSON.stringify({ files: files.map((f) => ({ ...f, caption: redact(f.caption) })), roots: [s.dir, ...scratchDirs(s)].filter(Boolean) }));
     });
 
     server.registerTool('read_session_file', {
