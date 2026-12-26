@@ -801,21 +801,21 @@ export function createMcpServer({ sessionControl = false, caller = '' } = {}) {
       return text(redact(parts.join('\n\n')));
     });
 
-    // For Friday, once a round is over. `roots` are the folders a sent file may come from: Friday checks.
+    // For Friday, once a round is over. A sent file may come from the session's folder or one of `scratch`: Friday checks.
     server.registerTool('get_sent_files', {
       title: 'Files a Deep Session sent the user',
-      description: 'Files an active Deep Session sent the user (send_file, or Claude\'s SendUserFile), oldest first. Returns JSON: { files: [{ path, caption, at }], roots: [folders they may come from] }.',
+      description: 'Files an active Deep Session sent the user (send_file, or Claude\'s SendUserFile), oldest first. Returns JSON: { files: [{ path, caption, at }], scratch: [its own temporary folders] }.',
       inputSchema: {
         session_id: z.string().describe("A Claude session id, the Deep Session's name (from list_sessions), or its title."),
         since: z.number().optional().describe('Only those sent after this time (ms since 1970).'),
       },
     }, async ({ session_id, since }) => {
       const s = findLive(await liveSessions(), String(session_id || '').trim());
-      if (!s) return text(JSON.stringify({ files: [], roots: [] }));
+      if (!s) return text(JSON.stringify({ files: [], scratch: [] }));
       const id = s.swap?.main || s.liveSessionId || s.resumedFrom;
       const transcript = runsClaude(s.kind) && isSessionId(id) ? await findTranscriptFile(id, s.dir) : null;
       const files = await sentFiles(s.name, transcript, since || 0);
-      return text(JSON.stringify({ files: files.map((f) => ({ ...f, caption: redact(f.caption) })), roots: [s.dir, ...scratchDirs(s)].filter(Boolean) }));
+      return text(JSON.stringify({ files: files.map((f) => ({ ...f, caption: redact(f.caption) })), scratch: scratchDirs(s) }));
     });
 
     server.registerTool('read_session_file', {

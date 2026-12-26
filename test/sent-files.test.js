@@ -38,7 +38,7 @@ test('send_file notes what a session of any CLI sends, and says what is not ther
   const friday = await connect({ sessionControl: true });
   assert.ok((await tools(friday)).includes('get_sent_files') && !(await tools(friday)).includes('send_file'));
   const none = await friday.callTool({ name: 'get_sent_files', arguments: { session_id: 'ccdeck-gone' } });
-  assert.deepEqual(JSON.parse(none.content[0].text), { files: [], roots: [] });
+  assert.deepEqual(JSON.parse(none.content[0].text), { files: [], scratch: [] });
   const outside = await tools(await connect({}));
   assert.ok(!outside.includes('send_file') && !outside.includes('get_sent_files'));
 });
