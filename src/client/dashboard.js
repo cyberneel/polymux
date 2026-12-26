@@ -266,6 +266,31 @@ function search(items, textOf) {
     .map((x) => x.it);
 }
 
+// What was said in a session, with the typed words in it: asked of the server once the typing pauses.
+// Titles and folders match here, at once, and come first.
+let said = { rows: [], left: 0, busy: false }, saidTimer = null;
+function searchSaid(delay = 200) {
+  clearTimeout(saidTimer);
+  const q = query.trim();
+  said.busy = !!q;
+  if (!q) { said.rows = []; said.left = 0; return; }
+  const mine = saidTimer = setTimeout(async () => {
+    const got = await api(`/api/history/search?q=${encodeURIComponent(q.slice(0, 200))}`).catch(() => null);
+    if (mine !== saidTimer) return; // typed on meanwhile
+    said = { rows: got?.sessions || [], left: got?.left || 0, busy: false };
+    if (said.left) searchSaid(5000); // still reading: look again
+    if (tab === 'active' || tab === 'history') renderBody();
+  }, delay);
+}
+// \x02 and \x03 are the server's marks about each match.
+const saidHtml = (s) => (s.text ? `<div class="said">${esc(s.text).replace(/\x02/g, '<mark>').replace(/\x03/g, '</mark>')}</div>` : '');
+function saidNote(container, more = 0) {
+  const note = [more && `${more} past Deep Session${more === 1 ? '' : 's'} match${more === 1 ? 'es' : ''} too. <button data-past>Open History</button>`,
+    said.left && query.trim() && 'Still reading long Deep Sessions. More may show up.'].filter(Boolean).join(' ');
+  if (note) container.insertAdjacentHTML('beforeend', `<p class="load-msg">${note}</p>`);
+  container.querySelector('[data-past]')?.addEventListener('click', () => app.querySelector('.tabs button[data-tab=history]').click());
+}
+
 function groupByDir(items, dirOf) {
   const map = new Map();
   for (const it of items) {
@@ -343,7 +368,7 @@ function render() {
       <div class="subbar" style="${tab === 'usage' || tab === 'files' ? 'display:none' : ''}">
         <div class="search">
           <input id="search" type="search" aria-label="Search Deep Sessions" spellcheck="false" autocomplete="off"
-            placeholder="Fuzzy search by title, directory, branch…" value="${esc(query)}" />
+            placeholder="Search titles, folders and what was said…" value="${esc(query)}" />
           <button class="search-clear" id="search-clear" style="${query ? '' : 'display:none'}">Clear</button>
         </div>
         <div class="toggle" id="view-toggle">
@@ -393,10 +418,12 @@ function render() {
   searchEl.addEventListener('input', () => {
     query = searchEl.value;
     document.getElementById('search-clear').style.display = query ? '' : 'none';
+    searchSaid();
     renderBody();
   });
   document.getElementById('search-clear').addEventListener('click', () => {
     query = '';
+    searchSaid();
     searchEl.value = '';
     searchEl.focus();
     document.getElementById('search-clear').style.display = 'none';
@@ -551,15 +578,21 @@ function renderActive() {
     container.querySelector('[data-retry]')?.addEventListener('click', refresh);
     return;
   }
+  rebuildLiveMap();
+  const past = said.rows.filter((r) => !liveClaudeMap.has(r.sessionId)).length;
   if (!sessions.length) {
     container.innerHTML = `<div class="empty">
       <p style="font-size:18px">No Deep Sessions running.</p>
       <p class="muted">Launch one with <strong>New Deep Session</strong>. It starts <code>${esc(cfg.launchCommand)}</code> in the directory you choose.</p>
     </div>`;
-    return;
+    return saidNote(container, past);
   }
   const filtered = search(sessions, (s) => `${s.title} ${s.dir}`);
-  if (!filtered.length) return emptySearch(container);
+  for (const r of said.rows) {
+    const s = sessions.find((x) => x.name === liveClaudeMap.get(r.sessionId));
+    if (s && !filtered.some((x) => x.name === s.name)) filtered.push({ ...s, text: r.text });
+  }
+  if (!filtered.length) return emptySearch(container, past);
 
   if (view === 'group') {
     const groups = groupByDir(filtered, (s) => s.dir);
@@ -569,6 +602,7 @@ function renderActive() {
     container.innerHTML = `<div class="grid ${view === 'list' ? 'list' : ''}">${filtered.map(cardHtml).join('')}</div>`;
   }
   wireActiveCards(container);
+  saidNote(container, past);
   loadPreviews(view === 'group' ? filtered.filter((s) => expandedGroups.has(s.dir || 'unknown')) : filtered);
 }
 
@@ -639,6 +673,7 @@ function cardHtml(s) {
   return `<div class="card" data-name="${esc(s.name)}">
     <div class="card-head"><div class="card-title" title="${esc(s.title)}">${s.origin === 'proactive' ? wisp('Started by Friday') : ''}${s.kind && s.kind !== 'claude' ? `<span class="card-cli" title="${{ shell: 'A plain shell, no AI', nvim: 'Neovim, no AI' }[s.kind] || `${esc(s.kind)} CLI`}">${esc(s.kind)}</span>` : ''}<a class="card-open" href="/terminal.html?session=${encodeURIComponent(s.name)}">${esc(s.title)}</a></div></div>
     <div class="card-dir" title="${esc(s.dir)}">${esc(shortDir(s.dir))}</div>
+    ${saidHtml(s)}
     <pre class="preview" data-preview="${esc(s.name)}">${esc(previews.get(s.name)?.text ?? '…')}</pre>
     <div class="card-foot">
       <span class="badge ${st.cls}"><span class="pulse"></span>${st.text}</span>
@@ -729,13 +764,14 @@ function renderHistory() {
     container.querySelector('[data-retry]')?.addEventListener('click', refreshHistory);
     return;
   }
-  if (!history.length) {
+  if (!history.length && !said.rows.length) {
     container.innerHTML = `<div class="empty"><p style="font-size:18px">No past Deep Sessions found.</p>
       <p class="muted">Claude transcripts live in <code>~/.claude/projects</code>.</p></div>`;
     return;
   }
   rebuildLiveMap(); // which past sessions are currently running (so we Open, not Resume)
-  const filtered = search(history, (s) => `${s.title} ${s.cwd} ${s.gitBranch}`);
+  const filtered = search(history, (s) => `${s.title} ${s.cwd} ${s.gitBranch}`), have = new Set(filtered.map((s) => s.sessionId));
+  filtered.push(...said.rows.filter((r) => !have.has(r.sessionId) && !liveClaudeMap.has(r.sessionId)));
   if (!filtered.length) return emptySearch(container);
 
   if (view === 'group') {
@@ -746,6 +782,7 @@ function renderHistory() {
     container.innerHTML = `<div class="grid ${view === 'grid' ? '' : 'list'}">${filtered.map(historyCardHtml).join('')}</div>`;
   }
   wireHistoryCards(container);
+  saidNote(container);
 }
 
 // Map each running session's Claude id -> the active Polymux session showing it.
@@ -761,7 +798,7 @@ function rebuildLiveMap() {
 function wireHistoryCards(container) {
   container.querySelectorAll('.card').forEach((el) => {
     const id = el.dataset.id;
-    const s = history.find((x) => x.sessionId === id);
+    const s = [...history, ...said.rows].find((x) => x.sessionId === id);
     const openName = el.dataset.open || null; // already running -> open that session
     const go = async () => {
       if (openName) { location.href = `/terminal.html?session=${encodeURIComponent(openName)}`; return; }
@@ -834,14 +871,16 @@ function historyCardHtml(s) {
       <div style="flex:1;min-width:0">
         <div class="card-title" title="${esc(s.title)}">${esc(s.title)}</div>
         <div class="hist-dir">${esc(shortDir(s.cwd))}${s.gitBranch ? `, ${esc(s.gitBranch)}` : ''}</div>
+        ${saidHtml(s)}
       </div>
     </div>
     <div class="card-foot">${foot}</div>
   </div>`;
 }
 
-function emptySearch(container) {
-  container.innerHTML = `<div class="empty"><p class="muted">No matches for “${esc(query)}”.</p></div>`;
+function emptySearch(container, past) {
+  container.innerHTML = `<div class="empty"><p class="muted">${said.busy && !said.left ? 'Searching what was said…' : `No matches for “${esc(query)}”.`}</p></div>`;
+  saidNote(container, past);
 }
 
 // ---- usage / ROI ----

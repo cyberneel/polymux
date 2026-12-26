@@ -299,6 +299,9 @@ select { font-family: inherit; background: var(--bg); border: 1px solid var(--li
 .card.hist { cursor: default; }
 .card.hist .card-title { white-space: normal; line-height: 1.35; }
 .hist-dir { font-family: var(--mono); font-size: 11.5px; color: var(--muted); padding-top: 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.said { font-size: 12.5px; line-height: 1.45; color: var(--muted); padding-top: 6px; overflow-wrap: anywhere; }
+.card > .said { padding: 0 16px 10px; }
+.said mark { background: none; color: var(--fg); font-weight: 600; }
 .resume-btn:disabled { opacity: .4; cursor: not-allowed; }
 
 /* ---- Modal ---- */
@@ -639,8 +642,8 @@ body:has(#update-toast) #update-howto { bottom: 88px; } /* both update notices: 
   .term-bar { padding-top: max(8px, env(safe-area-inset-top)); height: auto; min-height: 44px; gap: 10px; }
   .ipad-app .term-bar { padding-left: var(--wc-left); } /* the sidebar is a drawer here, so the bar is always leftmost */
   .term-bar { position: relative; }
-  /* Dashboard, Upload, scroll mode and theme move into the More menu so the title fits */
-  #tb-dash, #upload-btn, #tb-theme, #scroll-toggle { display: none; }
+  /* Dashboard, sent files, Upload, scroll mode and theme move into the More menu so the title fits */
+  #tb-dash, #sent-btn, #upload-btn, #tb-theme, #scroll-toggle { display: none; }
   .term-bar .status { display: none; }
   .term-bar .status.connecting, .term-bar .status.closed { display: inline; }
 
@@ -679,6 +682,8 @@ html[data-motion=none] *, html[data-motion=none] *::before, html[data-motion=non
 .seed-group { font-size: 13px; font-weight: 500; color: var(--muted); padding: 7px 10px 3px; position: sticky; top: 0; background: var(--bg); }
 .seed-item { display: flex; align-items: center; gap: 9px; padding: 7px 10px; cursor: pointer; }
 .seed-item:hover { background: var(--surface); }
+a.seed-item { color: inherit; text-decoration: none; }
+.seed-item.off { opacity: .6; cursor: default; }
 .seed-item.on { background: var(--surface); box-shadow: inset 2px 0 var(--accent); }
 .palette input { margin-bottom: 6px; }
 .palette .seed-list { max-height: min(50vh, 360px); }

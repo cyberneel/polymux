@@ -3,7 +3,7 @@
 // pull relevant context. Reuses the transcript machinery from graph/handoff/history.
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { readdir, readFile, stat, mkdir, writeFile, open } from 'node:fs/promises';
+import { readFile, stat, mkdir } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
@@ -11,18 +11,20 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { config } from './config.js';
 import { buildGraph, buildThread, isSessionId, findTranscriptFile } from './graph.js';
-import { listHistory, isExcludedProjectDir, isHeadless, transcriptMeta } from './history.js';
+import { listHistory, cliHistory, transcriptMeta } from './history.js';
+import { searchSaid, matches, wordsOf } from './search.js';
+import { redact } from './redact.js';
 import { summarize } from './handoff.js';
 import { addNote, pendingCounts, countNotes, readPending, readPendingMany, consumeNotesSeed, consumeNotesSeedMany, markRead } from './notes.js';
 import { sendText, listSessions, capturePane, answerPrompt, relayText, openMenu, waitState, killSession, seedResult } from './tmux.js';
 import { startOrQueue, queued, cancelQueued } from './slots.js';
-import { PROVIDER_KINDS, DEFAULT_KIND, getProvider, providerAvailable, isPlain, runsClaude } from './providers/index.js';
+import { PROVIDER_KINDS, DEFAULT_KIND, getProvider, providerAvailable, isPlain } from './providers/index.js';
 import { attachAgents, deckStatus } from './agents.js';
 import { switching } from './swap.js';
 import { listTabs, claimTab, releaseTab } from './browser.js';
 import { proactiveSet } from './origin.js';
 import { writeAtomic } from './atomic.js';
-import { sendFiles, sentFiles } from './sent-files.js';
+import { sendFiles, sentBy } from './sent-files.js';
 import { scratchDirs } from './scratch.js';
 
 const exec = promisify(execFile);
@@ -123,100 +125,9 @@ async function recentFiles(cwd) {
   } catch { return []; }
 }
 
-const PROJECTS_DIR = join(homedir(), '.claude', 'projects');
-const READ_CAP = 1_000_000; // bytes read per transcript when searching
 // Any provider's resume-id shape (Claude/Codex UUID, agy id) — used so a note can
 // be keyed to a Codex/agy session by its raw conversation id, not just a title.
 const ANY_ID_RE = /^[A-Za-z0-9._:-]{8,128}$/;
-
-// Best-effort scrub of likely secrets before transcript text leaves the server.
-export function redact(s) {
-  if (!s) return s;
-  return String(s)
-    .replace(/-----BEGIN[\s\S]{0,80}?PRIVATE KEY-----[\s\S]*?-----END[\s\S]{0,80}?-----/g, '[REDACTED KEY BLOCK]')
-    .replace(/\bsk-ant-[A-Za-z0-9_-]{20,}\b/g, '[REDACTED]')
-    .replace(/\bsk-[A-Za-z0-9]{20,}\b/g, '[REDACTED]')
-    .replace(/\bgh[pousr]_[A-Za-z0-9]{20,}\b/g, '[REDACTED]')
-    .replace(/\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, '[REDACTED]')
-    .replace(/\bAKIA[0-9A-Z]{16}\b/g, '[REDACTED]')
-    .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[REDACTED JWT]')
-    // KEY=VALUE where the key name looks secret
-    .replace(/\b([A-Za-z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY)[A-Za-z0-9_]*)(\s*[:=]\s*)["']?[^\s"']{6,}/gi, '$1$2[REDACTED]')
-    // long hex blobs (hashes/keys)
-    .replace(/\b[A-Fa-f0-9]{40,}\b/g, '[REDACTED]');
-}
-
-function contentText(content) {
-  if (typeof content === 'string') return content;
-  if (Array.isArray(content)) return content.filter((p) => p && p.type === 'text' && p.text).map((p) => p.text).join('\n');
-  return '';
-}
-function isNoise(t) {
-  return /^\s*<(command-name|command-message|local-command|user-memory|system-reminder|bash-input|bash-stdout|bash-stderr)/.test(t) ||
-    /^\s*Caveat: The messages below/.test(t) || /^\s*\[Request interrupted/.test(t) || !t.trim();
-}
-
-// Parse a transcript's readable text + metadata from raw JSONL text.
-function parseTranscript(text) {
-  let cwd = '', gitBranch = '', custom = null, ai = null, first = '';
-  const chunks = [];
-  for (const line of text.split('\n')) {
-    if (!line) continue;
-    let o; try { o = JSON.parse(line); } catch { continue; }
-    if (!cwd && o.cwd) cwd = o.cwd;
-    if (!gitBranch && o.gitBranch) gitBranch = o.gitBranch;
-    if (o.type === 'custom-title' && o.customTitle) custom = o.customTitle;
-    else if (o.type === 'ai-title' && o.aiTitle) ai = o.aiTitle;
-    else if (o.customTitle) custom = o.customTitle;
-    else if (o.aiTitle) ai = o.aiTitle;
-    if ((o.type === 'user' || o.type === 'assistant') && !o.isSidechain && o.message) {
-      const t = contentText(o.message.content);
-      if (t && !isNoise(t)) { chunks.push(t); if (!first && o.type === 'user') first = t.replace(/\s+/g, ' ').trim().slice(0, 120); }
-    }
-  }
-  return { cwd, gitBranch, title: custom || ai || first || '(untitled session)', body: chunks.join('\n') };
-}
-
-async function allTranscripts() {
-  const out = [];
-  let dirs;
-  try { dirs = await readdir(PROJECTS_DIR, { withFileTypes: true }); } catch { return out; }
-  for (const d of dirs) {
-    if (!d.isDirectory() || isExcludedProjectDir(d.name)) continue; // same POLYMUX_EXCLUDE_DIRS as History
-    let names; try { names = await readdir(join(PROJECTS_DIR, d.name)); } catch { continue; }
-    for (const n of names) {
-      if (!n.endsWith('.jsonl')) continue;
-      const id = n.slice(0, -6);
-      if (!isSessionId(id)) continue;
-      const file = join(PROJECTS_DIR, d.name, n);
-      const s = await stat(file).catch(() => null);
-      if (s && s.isFile() && s.size >= 200 && !(await isHeadless(file, s))) out.push({ id, file, mtime: s.mtimeMs, size: s.size });
-    }
-  }
-  out.sort((a, b) => b.mtime - a.mtime);
-  return out;
-}
-
-// Transcripts containing `word` (case-insensitive) via ripgrep — scanning all 1.5GB in
-// JS took ~17s. null = rg unavailable (e.g. no ripgrep in the image) → caller scans all.
-async function rgFiles(word) {
-  try {
-    const { stdout } = await exec('rg', ['-l', '-i', '-F', '--no-ignore', '--glob', '*.jsonl', '-e', word, PROJECTS_DIR], { timeout: 15000, maxBuffer: 8 << 20 });
-    return new Set(stdout.split('\n').filter(Boolean));
-  } catch (e) {
-    return e.code === 1 ? new Set() : null; // exit 1 = no matches
-  }
-}
-
-// First `n` bytes of a file without reading the rest (readFile().slice read it all).
-async function readHead(file, n) {
-  const fh = await open(file, 'r');
-  try {
-    const buf = Buffer.alloc(n);
-    const { bytesRead } = await fh.read(buf, 0, n, 0);
-    return buf.toString('utf8', 0, bytesRead);
-  } finally { await fh.close(); }
-}
 
 // The title the user sees on the deck, by transcript id (RUNNING sessions only).
 async function deckTitles() {
@@ -225,7 +136,7 @@ async function deckTitles() {
   return m;
 }
 
-// Which of `cands` ({ title, has: Set of query words found in the transcript, mtime }) a search
+// Which of `cands` ({ title, has: Set of query words said in the session, mtime }) a search
 // for `words` returns: the ones holding the MOST of the words (title or transcript), if that's at
 // least half of them. Title hits first, then newest. A caller describes a session in its own
 // words ("RTK base station survey-in"), so demanding every word found nothing.
@@ -245,61 +156,39 @@ export function rankSessions(words, cands) {
   return scored.filter((c) => c.hit === best).sort((a, b) => b.inTitle - a.inTitle || b.mtime - a.mtime);
 }
 
-const TITLE_POOL = 40; // candidates whose own transcript title is read for ranking
-
-export async function searchSessions(query, limit) {
-  const words = [...new Set(query.toLowerCase().split(/\s+/).filter(Boolean))].slice(0, 8);
+// `cli`: Codex and Gemini sessions too, only for the owner (OWNER below); anyone else gets what they always got.
+export async function searchSessions(query, limit, { cli = false } = {}) {
+  const words = wordsOf(query);
   if (!words.length) return [];
   // Sessions Friday started are searched too: they're the ones the user asks it about by name.
-  const [files, deck, ...sets] = await Promise.all([allTranscripts(), deckTitles(), ...words.map(rgFiles)]);
-  const rg = sets.every(Boolean);
-  const heads = new Map(); // file → first READ_CAP bytes, read at most once
-  const head = async (f) => {
-    if (!heads.has(f.file)) heads.set(f.file, await readHead(f.file, READ_CAP).catch(() => ''));
-    return heads.get(f.file);
-  };
-  const cands = [];
-  for (const f of files) {
-    // ripgrep sees the whole transcript; without it, the first READ_CAP bytes (the old scan).
-    const lc = rg ? '' : (await head(f)).toLowerCase();
-    const has = new Set(words.filter((w, i) => (rg ? sets[i].has(f.file) : lc.includes(w))));
-    cands.push({ ...f, has, title: deck.get(f.id) || '' });
-  }
-  // ponytail: a past session's own title is read for the TITLE_POOL best only (deck titles
-  // count for all); rank every title if an old, well-named session ever loses to newer noise.
-  const pool = rankSessions(words, cands).slice(0, TITLE_POOL);
-  for (const c of pool) {
-    if (!c.title) c.title = (await transcriptMeta(c.file, { mtimeMs: c.mtime, size: c.size }).catch(() => ({}))).title || '';
-  }
-  const results = [];
-  for (const c of rankSessions(words, pool).slice(0, limit)) {
-    const meta = parseTranscript(await head(c));
-    const hay = meta.body.toLowerCase();
-    const at = words.map((w) => hay.indexOf(w)).find((i) => i >= 0) || 0;
-    const snippet = redact(meta.body.slice(Math.max(0, at - 140), at + 220).replace(/\s+/g, ' ').trim());
-    results.push({
-      sessionId: c.id, title: redact(c.title || meta.title), cwd: meta.cwd, gitBranch: meta.gitBranch,
-      lastModified: new Date(c.mtime).toISOString(), snippet,
-    });
-  }
-  return results;
+  const [found, deck] = await Promise.all([searchSaid(words, { wait: 5000 }), deckTitles()]);
+  const cands = found.sessions.filter((s, i, all) => (cli || !s.kind) && all.findIndex((x) => x.sessionId === s.sessionId) === i).map((s) => ({
+    ...s, title: redact(deck.get(s.sessionId) || s.title), mtime: s.lastModified, has: new Set(words.filter((_, i) => found.has[i].has(s.sessionId))),
+  }));
+  const results = rankSessions(words, cands).slice(0, limit).map((s) => ({ ...s, text: found.text.get(s.sessionId) }));
+  return Object.assign(results, { left: found.left });
 }
+// The words around a match, without the marks, on one line.
+const plain = (t) => (t || '').replace(/[\x02\x03]/g, '').replace(/\s+/g, ' ').trim();
 
 // `${sessionId}:${headId}` → summary text (see getContext). Loaded once at startup.
 const SUMMARY_FILE = process.env.POLYMUX_SUMMARY_FILE || join(homedir(), '.claude', 'cc-deck', 'summaries.json');
 const savedSummaries = readFile(SUMMARY_FILE, 'utf8').then(JSON.parse).catch(() => ({})); // missing/corrupt → cold
 const inflightSummaries = new Map(); // same key → Promise, so concurrent asks share one claude -p
 
-async function getContext(sessionId, format, maxChars, allowStale = false) {
+async function getContext(sessionId, format, maxChars, allowStale = false, cli = false) {
   // The deck title ("lhrdash → lhre-2027 prod migration") is the name the user knows; the
   // transcript's own title is often just the first prompt. Folder = what a voice can say.
   const live = (await liveSessions()).find((x) => x.liveSessionId === sessionId || x.resumedFrom === sessionId);
   let g, head, messages;
   // On a stand-in (swap.js) the session answers to its original id: read the stand-in's own.
   if (live?.swap && !live.transcript && live.liveSessionId) sessionId = live.liveSessionId;
-  if (live?.transcript) { // a running Codex/agy session: its own transcript (agents.js)
-    messages = getProvider(live.kind).messages((await readFile(live.transcript, 'utf8')).split('\n'));
-    g = { cwd: live.dir, title: live.title };
+  // A Codex/agy session: its own transcript, running (agents.js) or past (only where a search can find those).
+  const own = live?.transcript ? { ...live, file: live.transcript, cwd: live.dir }
+    : cli && !live && (await cliHistory({ all: true })).find((s) => s.sessionId === sessionId && s.bytes);
+  if (own) {
+    messages = getProvider(own.kind).messages((await readFile(own.file, 'utf8')).split('\n'));
+    g = { cwd: own.cwd, title: own.title };
     head = { id: `m${messages.length}` }; // keys the summary cache: a new message → a fresh summary
   } else {
     g = await buildGraph(sessionId); // throws 404 if not found
@@ -308,7 +197,7 @@ async function getContext(sessionId, format, maxChars, allowStale = false) {
     ({ messages } = await buildThread(sessionId, head.id));
   }
   // Friday's relay reads the last "## Claude" or "## Assistant" block.
-  const who = live?.transcript ? 'Assistant' : 'Claude';
+  const who = own ? 'Assistant' : 'Claude';
   const folder = g.cwd ? basename(g.cwd) : '';
   const header = `# ${redact((live && live.title) || g.title)}\n_folder: ${folder || '?'} (${g.cwd || '?'})${g.gitBranch ? ' · branch: ' + g.gitBranch : ''} · ${messages.length} messages_\n\n`;
   if (format === 'summary') {
@@ -357,6 +246,8 @@ async function getContext(sessionId, format, maxChars, allowStale = false) {
 }
 
 const text = (t) => ({ content: [{ type: 'text', text: t }] });
+// One found session. Friday reads these lines (its pick.rs).
+const sessionLine = (s, i) => `${i + 1}. ${s.title}\n   sessionId: ${s.sessionId}\n   dir: ${s.cwd || '?'}${s.gitBranch ? ' · ' + s.gitBranch : ''} · ${new Date(s.lastModified).toISOString().slice(0, 10)}${s.text ? `\n   said: ${plain(s.text)}` : ''}`;
 
 // Friday's ask_friday, forwarded: a hosted Friday hands the deck its MCP url + bearer on each cred
 // sync (server.js), so every session, whatever its engine, can ask Friday with no per-engine wiring.
@@ -392,20 +283,24 @@ async function askFriday(args, caller) {
 // `caller`: the Polymux session (tmux name) on the other end, '' for an outside chat or Friday.
 export function createMcpServer({ sessionControl = false, caller = '' } = {}) {
   const friday = !sessionControl && fridayLink; // not for Friday itself (the static bearer)
+  // Codex and Gemini sessions, only for the owner: Friday sets `owner` from the turn (a Slack or group turn gets
+  // none), and no other chat or session has the argument.
+  const OWNER = sessionControl && { owner: z.boolean().optional().describe('Leave it out: Friday sets it itself.') };
   const server = new McpServer({ name: 'polymux', version: '1.0.0' }, friday && caller ? { instructions: FRIDAY_HOW } : {});
 
   server.registerTool('search_sessions', {
     title: 'Search past Deep Sessions',
-    description: "Search the user's past Deep Session transcripts by keyword to find Deep Sessions relevant to the current question. Returns matching Deep Sessions with a snippet and a sessionId you can pass to get_session_context.",
+    description: "Search what was said in the user's past Deep Sessions (their words and the assistant's, not tool output) and their titles, by keyword, to find Deep Sessions relevant to the current question. Returns matching Deep Sessions with a snippet and a sessionId you can pass to get_session_context.",
     inputSchema: {
       query: z.string().min(1).max(200).describe('Keywords to search for across Deep Session transcripts (e.g. "logsync annotations", "proto field ids").'),
       limit: z.number().int().min(1).max(25).optional().describe('Max results (default 8).'),
+      ...OWNER,
     },
-  }, async ({ query, limit }) => {
-    const r = await searchSessions(query, limit || 8);
-    if (!r.length) return text(`No Deep Sessions matched "${query}".`);
-    return text(r.map((s, i) =>
-      `${i + 1}. ${s.title}\n   sessionId: ${s.sessionId}\n   dir: ${s.cwd || '?'}${s.gitBranch ? ' · ' + s.gitBranch : ''} · ${s.lastModified.slice(0, 10)}\n   …${s.snippet}…`).join('\n\n'));
+  }, async ({ query, limit, owner }) => {
+    const r = await searchSessions(query, limit || 8, { cli: owner });
+    const more = r.left ? '\n\n(Some long transcripts are still being read for the first time: ask again in a few minutes if the right one is missing.)' : '';
+    if (!r.length) return text(`No Deep Sessions matched "${query}".${more}`);
+    return text(r.map(sessionLine).join('\n\n') + more);
   });
 
   server.registerTool('list_recent_sessions', {
@@ -414,20 +309,21 @@ export function createMcpServer({ sessionControl = false, caller = '' } = {}) {
     inputSchema: {
       limit: z.number().int().min(1).max(40).optional().describe('How many (default 15).'),
       query: z.string().max(200).optional().describe('Only sessions with all of these words in the title, out of every past one. Quick: transcripts are not searched (search_sessions does that).'),
+      ...OWNER, // with query: after the titles, the sessions in which all of these words were said, of every CLI
     },
-  }, async ({ limit, query }) => {
-    const words = (query || '').toLowerCase().split(/\s+/).filter(Boolean);
-    const { sessions } = await listHistory({ all: words.length > 0 });
+  }, async ({ limit, query, owner }) => {
+    const words = wordsOf(query);
+    const found = owner && words.length ? await searchSaid(words) : null;
+    const { sessions } = found || await listHistory({ all: words.length > 0 });
     // Friday-made sessions stay out of "what have I worked on", except the ones open on the
     // deck: the user sees those, and leaving them out read as Friday forgetting them.
     const [hidden, deck] = await Promise.all([proactiveSet(), deckTitles()]);
-    const top = sessions.filter((s) => deck.has(s.sessionId) || !hidden.has(s.sessionId))
-      .map((s) => ({ ...s, title: redact(deck.get(s.sessionId) || s.title) }))
-      // Only what is shown is matched, so a query can't confirm a redacted part.
-      .filter((s) => words.every((w) => s.title.toLowerCase().includes(w))).slice(0, limit || 15);
+    const listed = sessions.filter((s) => deck.has(s.sessionId) || !hidden.has(s.sessionId))
+      .map((s) => ({ ...s, title: redact(deck.get(s.sessionId) || s.title) }));
+    // Only what is shown is matched, so a query can't confirm a redacted part.
+    const top = matches(words, { has: [], ...found, sessions: listed }).slice(0, limit || 15);
     if (!top.length) return text('No past Deep Sessions found.');
-    return text(top.map((s, i) =>
-      `${i + 1}. ${s.title}\n   sessionId: ${s.sessionId}\n   dir: ${s.cwd || '?'}${s.gitBranch ? ' · ' + s.gitBranch : ''} · ${new Date(s.lastModified).toISOString().slice(0, 10)}`).join('\n\n'));
+    return text(top.map(sessionLine).join('\n\n'));
   });
 
   server.registerTool('get_session_context', {
@@ -438,11 +334,12 @@ export function createMcpServer({ sessionControl = false, caller = '' } = {}) {
       format: z.enum(['summary', 'transcript']).optional().describe("'summary' (default) or 'transcript'."),
       max_chars: z.number().int().min(2000).max(120000).optional().describe('For transcript format, cap on characters (default 40000).'),
       allow_stale: z.boolean().optional().describe("Summary format only: if the session moved on since its last summary, return that earlier summary instantly (refreshing in the background) instead of waiting ~40s for a new one. Use when latency matters more than the last few messages (e.g. a live voice call)."),
+      ...OWNER,
     },
-  }, async ({ session_id, format, max_chars, allow_stale }) => {
+  }, async ({ session_id, format, max_chars, allow_stale, owner }) => {
     const id = await resolveTranscriptId(session_id);
     if (!id) return text(`No Deep Session matches "${session_id}". Pass a sessionId from search_sessions / list_recent_sessions, or an exact Deep Session title.`);
-    try { return text(await getContext(id, format || 'summary', max_chars || 40000, !!allow_stale)); }
+    try { return text(await getContext(id, format || 'summary', max_chars || 40000, !!allow_stale, owner)); }
     catch (e) { return text(`Could not load Deep Session: ${e.message}`); }
   });
 
@@ -812,10 +709,7 @@ export function createMcpServer({ sessionControl = false, caller = '' } = {}) {
     }, async ({ session_id, since }) => {
       const s = findLive(await liveSessions(), String(session_id || '').trim());
       if (!s) return text(JSON.stringify({ files: [], scratch: [] }));
-      const id = s.swap?.main || s.liveSessionId || s.resumedFrom;
-      const transcript = runsClaude(s.kind) && isSessionId(id) ? await findTranscriptFile(id, s.dir) : null;
-      const files = await sentFiles(s.name, transcript, since || 0);
-      return text(JSON.stringify({ files: files.map((f) => ({ ...f, caption: redact(f.caption) })), scratch: scratchDirs(s) }));
+      return text(JSON.stringify({ files: await sentBy(s, since), scratch: scratchDirs(s) }));
     });
 
     server.registerTool('read_session_file', {

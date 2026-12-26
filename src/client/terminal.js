@@ -79,6 +79,7 @@ document.body.innerHTML = `
         <div class="spacer" style="flex:1"></div>
         <button id="notes-btn" class="icon" title="Updates from outside chats" style="display:none"></button>
         <button id="burn-btn" class="burn-pill" title="Usage limits (ccburn)" style="display:none"></button>
+        <button id="sent-btn" class="icon" title="Files this Deep Session sent you">Sent files</button>
         <button id="upload-btn" class="icon" title="Send files or a folder to this Deep Session">Upload</button>
         <button id="tb-theme" class="icon" title="Switch light or dark mode" aria-label="Switch light or dark mode"><svg data-wiggle="tilt" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg></button>
         <button id="reload-btn" class="icon" title="Reload app">Reload</button>
@@ -87,6 +88,7 @@ document.body.innerHTML = `
         <button id="opts-btn" class="icon opts-btn" title="More options" aria-haspopup="true" aria-expanded="false">More</button>
         <div class="opts-menu" id="opts-menu">
           <button data-target="tb-dash">Dashboard</button>
+          <button data-target="sent-btn">Files it sent you</button>
           <button data-target="upload-btn">Upload files</button>
           <button data-target="scroll-toggle" id="opts-scroll">Scroll mode</button>
           <button data-target="tb-theme">Light or dark mode</button>
@@ -995,6 +997,29 @@ function openUploadModal(files, withPaths) {
     sendFiles(files, withPaths, dir);
   });
 }
+
+// Files this session sent the user (send_file, or Claude's own way), through the Files tab's download route.
+document.getElementById('sent-btn').addEventListener('click', async () => {
+  const bg = document.createElement('div');
+  bg.className = 'modal-bg';
+  bg.innerHTML = `<div class="modal" style="max-width:520px">
+    <h2>Files it sent you</h2>
+    <div id="sent-list" class="seed-list" style="max-height:min(50vh, 360px)"><div class="faint" style="padding:8px">Loading…</div></div>
+    <div class="modal-actions"><button data-esc>Close</button></div>
+  </div>`;
+  document.body.appendChild(bg);
+  bg.addEventListener('click', (e) => { if (e.target === bg || e.target.closest('[data-esc]')) bg.remove(); });
+  let html;
+  try {
+    const { files } = await api(`/api/sessions/${encodeURIComponent(currentSession)}/sent`);
+    html = files.map((f) => {
+      const row = `<span class="seed-item-main"><span class="seed-item-title">${esc(f.path.split('/').pop())}</span><span class="seed-item-meta faint" title="${esc(f.path)}">${esc([f.why || new Date(f.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }), f.caption || f.path].join(', '))}</span></span>`;
+      return f.why ? `<div class="seed-item off">${row}</div>`
+        : `<a class="seed-item" href="/api/files/download?path=${encodeURIComponent(f.path)}" download>${row}</a>`;
+    }).join('') || '<div class="faint" style="padding:8px">None yet. Files a Deep Session makes for you show up here.</div>';
+  } catch (e) { html = `<div class="faint" style="padding:8px">${esc(e.message)}</div>`; }
+  bg.querySelector('#sent-list').innerHTML = html;
+});
 
 document.getElementById('upload-btn').addEventListener('click', (e) => {
   e.stopPropagation();

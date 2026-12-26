@@ -4,6 +4,9 @@ import { open, readFile, mkdir, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { writeAtomic } from './atomic.js';
+import { runsClaude } from './providers/index.js';
+import { findTranscriptFile, isSessionId } from './graph.js';
+import { redact } from './redact.js';
 
 const FILE = join(homedir(), '.claude', 'cc-deck', 'sent-files.json');
 const KEEP = 300; // sends, over all sessions: Friday picks a round up within minutes
@@ -66,4 +69,11 @@ export async function sentFiles(session, transcript, since = 0) {
   const claude = transcript ? await claudeSent(transcript, since).catch(() => []) : [];
   return [...own, ...claude].sort((a, b) => a.at - b.at)
     .flatMap((s) => s.files.map((path) => ({ path, caption: s.caption, at: s.at })));
+}
+
+// The same for a running session, as liveSessions lists it; captions masked.
+export async function sentBy(s, since = 0) {
+  const id = s.swap?.main || s.liveSessionId || s.resumedFrom;
+  const transcript = runsClaude(s.kind) && isSessionId(id) ? await findTranscriptFile(id, s.dir) : null;
+  return (await sentFiles(s.name, transcript, since)).map((f) => ({ ...f, caption: redact(f.caption) }));
 }

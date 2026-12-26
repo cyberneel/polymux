@@ -39,7 +39,8 @@ const SECTIONS = [
 
   ['Find and organize', `
     <p>The status tiles up top double as tab switches. <b>Search</b> matches title, directory and
-    git branch instantly. <b>Ctrl+K</b>, <b>⌘K</b> or <b>Alt+K</b>, on any page (the terminal too), jumps to a Deep Session or runs a command
+    git branch instantly, then finds the Deep Sessions in which you or the assistant said those words, with the words around
+    them (Claude, Codex and agy; three letters or more). <b>Ctrl+K</b>, <b>⌘K</b> or <b>Alt+K</b>, on any page (the terminal too), jumps to a Deep Session or runs a command
     (new, resume, a tab, the sidebar, light or dark). Switch between <b>Grid</b>, <b>List</b> and <b>Group</b>; Group collapses by
     directory so you can scan many at once.</p>`],
 
@@ -53,6 +54,8 @@ const SECTIONS = [
         switching between them is instant.</li>
       <li><b>Parked panes.</b> If a Deep Session is showing a background job instead of its main
         conversation, its card and the terminal bar say <b>Back to main</b>; click it to swap back.</li>
+      <li><b>Sent files</b> lists the files the Deep Session sent you, newest first. Click one to download it.
+        On a phone it is in <b>More</b>.</li>
       <li><b>On a phone</b> there is an on-screen key bar (Esc, Tab, Shift+Tab, Ctrl, arrows) plus <b>Dictate</b>
         to dictate or type a message and send it. iOS dictation is clean there, unlike straight into the terminal.</li>
       <li><b>Copy</b> copies the on-screen text and <b>Paste</b> pastes into the Deep Session.</li>

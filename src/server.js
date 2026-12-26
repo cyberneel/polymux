@@ -37,6 +37,8 @@ import { listHistory, cliHistory, keepCliTitles, claudeLiveMeta } from './histor
 import { buildGraph, buildThread } from './graph.js';
 import { runHandoff } from './handoff.js';
 import { listArtifacts, deleteArtifacts } from './storage.js';
+import { searchSaid, matches, wordsOf } from './search.js';
+import { sentBy } from './sent-files.js';
 import { createMcpServer, setFridayLink } from './mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import * as oauth from './oauth.js';
@@ -406,6 +408,15 @@ app.get('/api/history', async () => {
   }
 });
 
+// Every session, running or past, with the typed words in its title or said in it: the search box on
+// the deck. `text` = the words around the match, \x02 and \x03 about each match, secrets masked.
+app.get('/api/history/search', async (req) => {
+  const words = wordsOf(String(req.query.q || '').slice(0, 200));
+  if (!words.length) return { sessions: [], left: 0 };
+  const found = await searchSaid(words);
+  return { sessions: matches(words, found).slice(0, 60).map(({ file, bytes, ...s }) => s), left: found.left };
+});
+
 // Read pending external notes for a session (for the note viewer). If the id
 // belongs to a running session's lineage, show notes for the whole lineage (so
 // the viewer matches the badge count even after the live id changed on resume).
@@ -730,11 +741,11 @@ app.get('/api/files', async (req, reply) => {
   }
 });
 
+const inRoots = (p) => config.roots.some((r) => p === r || p.startsWith(r + sep));
 app.get('/api/files/download', async (req, reply) => {
   try {
     const p = resolve(req.query.path || '');
-    const ok = config.roots.some((r) => p === r || p.startsWith(r + sep));
-    if (!ok) return reply.code(400).send({ error: 'Path must be under an allowed root' });
+    if (!inRoots(p)) return reply.code(400).send({ error: 'Path must be under an allowed root' });
     const s = await stat(p);
     if (!s.isFile()) return reply.code(400).send({ error: 'Not a file' });
     reply.header('Content-Disposition', `attachment; filename="${basename(p).replace(/"/g, '')}"`);
@@ -743,6 +754,18 @@ app.get('/api/files/download', async (req, reply) => {
   } catch (err) {
     return reply.code(err.statusCode || 404).send({ error: 'File not found' });
   }
+});
+
+// Files a running session sent the user, newest first, each once. They open through the download route
+// above; `why` says why one doesn't (it serves the allowed roots only).
+app.get('/api/sessions/:name/sent', async (req, reply) => {
+  const s = (await enrichedSessions()).find((x) => x.name === req.params.name);
+  if (!s) return reply.code(404).send({ error: 'No such session' });
+  const last = new Map((await sentBy(s)).map((f) => [f.path, f]));
+  const there = (p) => stat(p).then((x) => x.isFile(), () => false);
+  return { files: await Promise.all([...last.values()].sort((a, b) => b.at - a.at).map(async (f) => ({
+    ...f, why: !inRoots(f.path) ? 'Outside the folders Polymux may open' : await there(f.path) ? '' : 'No longer there',
+  }))) };
 });
 
 app.post('/api/files/delete', async (req, reply) => {
@@ -777,10 +800,12 @@ app.post('/api/storage/delete', async (req, reply) => {
       if (s.resumedFrom) protectedIds.add(s.resumedFrom);
       if (s.lastLive) protectedIds.add(s.lastLive); // its CLI has quit, but Relaunch reopens this one
     }
-    return await deleteArtifacts(
+    const r = await deleteArtifacts(
       { handoffs: b.handoffs || [], caches: b.caches || [], transcripts: b.transcripts || [], scratch: b.scratch || [] },
       protectedIds,
     );
+    searchSaid([]).catch(() => {}); // what a deleted transcript said leaves the search index too
+    return r;
   } catch (err) {
     return reply.code(err.statusCode || 500).send({ error: err.message });
   }
@@ -995,6 +1020,7 @@ registerAgyHooks().catch(() => {}); // + turn-telemetry hooks (hosted only)
 startReachMonitor();
 startTurnTelemetry(); // per-turn RAM/CPU → systems (hosted only; inert otherwise)
 startUpdateChecks(); // self-host "update" pill (off on hosted tenants)
+setTimeout(() => searchSaid([]).catch(() => {}), 30_000).unref(); // read what was said since the last run, after a start's own rush
 
 // On a fresh boot (no sessions running), restore the sessions that were active
 // before the box went down; then keep a periodic snapshot as a safety net.

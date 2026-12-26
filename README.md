@@ -84,8 +84,12 @@ browser (xterm.js)  ──ws──▶  Node/Fastify  ──node-pty──▶  tm
 - **Status panel** — at-a-glance counts (active, running, attached, distinct directories, total
   past sessions); the tiles double as tab switches. Cards also show each session's CLI and current
   permission mode (auto / plan / edits / …).
-- **Fuzzy search** — instant subsequence search across title, directory, and git branch, ranked
-  by relevance, in both Active and History tabs.
+- **Search** — instant fuzzy match on title, directory and git branch, ranked by relevance, in both
+  Active and History tabs. After those come the sessions (Claude, Codex or agy, any age) in which you or
+  the assistant said the words, with the text around them; tool output and files that were read don't
+  count. The words are kept in an index in the cache folder; the first one is made in the background
+  and can take a few minutes. Needs Node ≥ 22.5 (`node:sqlite`); below that only titles are searched.
+- **Sent files** — the files a session sent you (`send_file`, or Claude's own way), listed from its terminal page.
 - **Three views** — grid (with live pane previews), compact list, or **grouped by directory**
   (collapsible; starts collapsed so you can scan many directories fast).
 - **History tab** — past Claude sessions from `~/.claude/projects`, plus past Codex and agy
@@ -344,8 +348,8 @@ clients can work with your sessions. Three auth paths, three privilege levels:
 
 *Read + notes (every caller):*
 
-- `search_sessions` — keyword-search past transcripts; returns matching snippets (secrets redacted).
-- `list_recent_sessions` — most-recent sessions with title/dir/date; `query` finds older ones by the words in their title.
+- `search_sessions` — keyword-search what was said in past sessions; returns the text around a match (secrets redacted).
+- `list_recent_sessions` — most-recent sessions with title/dir/date; `query` finds older ones by the words in their title. When Friday passes on the owner's own request it adds `owner` (only read with `POLYMUX_MCP_TOKEN`): this tool, `search_sessions` and `get_session_context` then cover Codex and agy sessions too, and `query` also finds what was said.
 - `list_sessions` — currently **active** sessions with live, structured status (`running` / `waiting_input` / `idle` / `done`, plus `needs_input`, `last_activity`, `pending_notes`) — poll and diff to detect transitions (a session finishing, waiting on you, or exiting).
 - `get_session_context` — read a session as an AI `summary` (cached per latest message) or the tail of its `transcript`.
 - `save_session_summary` — leave a handoff note on a session's lineage (surfaces on next open/resume).
@@ -491,8 +495,7 @@ the **needs-you** state of the status dot (Codex/agy show busy or idle, but a pr
 reads as busy), **fork and the session graph** from History (they read Claude transcripts),
 **usage/ROI** (Claude-plan specific), and the **shared-browser auto-wire** (Codex/agy get the
 Polymux MCP but not the browser MCP). Note delivery to a Codex/agy session needs an id Polymux knows — while it's live
-(message it by title), or its conversation id — since their transcript stores aren't indexed for
-search the way `~/.claude/projects` is.
+(message it by title), or its conversation id.
 
 ## Remote sessions on other hosts
 
@@ -621,7 +624,9 @@ well — on-VPN access is unaffected.
 - All tmux/pty calls use `execFile`/`spawn` with argument arrays — no shell, no injection.
 - Session names are validated (`^ccdeck-[A-Za-z0-9]+$`), resume IDs must be UUIDs, and launch/
   upload directories must resolve under `POLYMUX_ROOTS`.
-- The MCP `search_sessions` output redacts `sk-ant-…` keys before returning transcript snippets.
+- Transcript text is scrubbed of what looks like a key, token or password (`src/redact.js`, best effort)
+  before the MCP returns it. The search index holds only scrubbed text, in a file only you can read
+  (`search.db` in the cache folder); what a deleted transcript said leaves it at the next search.
 - Single shared password (no multi-user accounts) — layer Cloudflare Access for per-identity control.
 - Keep `POLYMUX_BIND=127.0.0.1` so the unauthenticated raw port is never on the network. Treat
   `POLYMUX_MCP_TOKEN` like a password — it can create and drive sessions.
@@ -633,6 +638,9 @@ src/server.js      Fastify app: static, REST API, auth gate, ws + /mcp routes
 src/auth.js        password check + HMAC-signed cookie / token
 src/oauth.js       single-user OAuth 2.1 AS for MCP connectors (DCR + PKCE, in-memory)
 src/mcp.js         MCP server + tools (search / context / notes / create / resume / send / files)
+src/search.js      what was said in every session: a full text index (node:sqlite) kept by a worker thread
+src/redact.js      masks keys, tokens and passwords in transcript text
+src/sent-files.js  files a session sent the user
 src/tmux.js        list/create/kill/rename/preview — wraps tmux (resume, fork, per-CLI launch)
 src/providers/     per-CLI adapters (claude.js, codex.js, agy.js) — launch/resume/fork/wire, registry
 src/pty.js         websocket ⇄ node-pty(`tmux attach`) bridge

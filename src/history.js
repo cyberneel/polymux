@@ -175,7 +175,7 @@ export async function claudeLiveMeta(cwd, sessionId) {
   return meta;
 }
 
-// The newest MAX_RESULTS, or with `all` every one (to match a title against).
+// The newest MAX_RESULTS, or with `all` every one, with its file (to match a title or its text against).
 export async function listHistory({ all = false } = {}) {
   let projectDirs;
   try {
@@ -221,6 +221,7 @@ export async function listHistory({ all = false } = {}) {
         mode: meta.mode || null,
         lastModified: f.mtime,
         sizeKb: Math.round(f.size / 1024),
+        ...(all && { file: f.file, bytes: f.size }),
       };
     }
   };
@@ -253,27 +254,38 @@ export function keepCliTitles(sessions) {
   try { mkdirSync(dirname(TITLES), { recursive: true }); writeFileSync(TITLES, JSON.stringify(t)); } catch { /* next poll retries */ }
 }
 
+const agyTranscript = (id) => (/^[\w-]{8,128}$/.test(id) ? join(homedir(), '.gemini', 'antigravity-cli', 'brain', id, '.system_generated', 'logs', 'transcript.jsonl') : '');
+
 // Past Codex and agy conversations, from each CLI's own index (title, folder, last change), so a
 // closed tile resumes like a Claude one. Interactive ones only (no `codex exec` or agy subagent
-// runs), in folders a session can open.
-export async function cliHistory() {
-  const past = (kind, id, cwd, title, at, gitBranch = '') =>
-    ({ sessionId: id, kind, cwd: cwd || '', gitBranch: gitBranch || '', title: cliTitles()[id] || title || '(untitled session)', mode: null, lastModified: at || 0, sizeKb: 0 });
+// runs), in folders a session can open. `all` as in listHistory.
+export async function cliHistory({ all = false } = {}) {
+  const max = all ? -1 : MAX_RESULTS; // -1 = no limit
+  const past = (kind, id, cwd, title, at, gitBranch = '', file) =>
+    ({ ...(all && { file }), sessionId: id, kind, cwd: cwd || '', gitBranch: gitBranch || '', title: cliTitles()[id] || title || '(untitled session)', mode: null, lastModified: at || 0, sizeKb: 0 });
   const agy = indexRows(join(homedir(), '.gemini', 'antigravity-cli', 'conversation_summaries.db'),
     `SELECT conversation_id id, title, workspace_uris ws, last_modified_time t FROM conversation_summaries
-     WHERE nesting_depth = 0 ORDER BY last_modified_time DESC LIMIT ${MAX_RESULTS}`)
+     WHERE nesting_depth = 0 ORDER BY last_modified_time DESC LIMIT ${max}`)
     .map((r) => {
       let cwd = '';
       try { cwd = fileURLToPath(JSON.parse(r.ws)[0]); } catch { /* no folder */ }
-      return past('agy', r.id, cwd, r.title, Date.parse(r.t));
+      return past('agy', r.id, cwd, r.title, Date.parse(r.t), '', agyTranscript(r.id));
     });
   // Codex numbers its state db by schema (state_5.sqlite): the highest is the live one.
   const dir = join(homedir(), '.codex');
   const state = (await readdir(dir).catch(() => [])).filter((f) => /^state_\d+\.sqlite$/.test(f))
     .sort((a, b) => parseInt(b.slice(6)) - parseInt(a.slice(6)))[0];
   const codex = state ? indexRows(join(dir, state),
-    `SELECT id, coalesce(nullif(name, ''), title) title, cwd, git_branch b, coalesce(updated_at_ms, updated_at * 1000) t FROM threads
-     WHERE source = 'cli' AND archived = 0 ORDER BY t DESC LIMIT ${MAX_RESULTS}`)
-    .map((r) => past('codex', r.id, r.cwd, r.title, r.t, r.b)) : [];
-  return [...agy, ...codex].filter((s) => s.cwd && config.roots.some((r) => s.cwd === r || s.cwd.startsWith(r + '/')));
+    `SELECT id, coalesce(nullif(name, ''), title) title, cwd, git_branch b, coalesce(updated_at_ms, updated_at * 1000) t${all ? ', rollout_path file' : ''} FROM threads
+     WHERE source = 'cli' AND archived = 0 ORDER BY t DESC LIMIT ${max}`)
+    .map((r) => past('codex', r.id, r.cwd, r.title, r.t, r.b, r.file)) : [];
+  const rows = [...agy, ...codex].filter((s) => s.cwd && config.roots.some((r) => s.cwd === r || s.cwd.startsWith(r + '/')));
+  if (all) for (const s of rows) s.bytes = s.file ? (await stat(s.file).catch(() => null))?.size || 0 : 0;
+  return rows;
+}
+
+// Every past session of every CLI, newest first, for a search.
+export async function everySession() {
+  const [claude, others] = await Promise.all([listHistory({ all: true }), cliHistory({ all: true })]);
+  return [...claude.sessions, ...others].sort((a, b) => b.lastModified - a.lastModified);
 }

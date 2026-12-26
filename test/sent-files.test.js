@@ -9,7 +9,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 const home = mkdtempSync(join(tmpdir(), 'pmx-sent-'));
 process.env.HOME = home;
 const { createMcpServer, setFridayLink } = await import('../src/mcp.js');
-const { claudeSent, sentFiles } = await import('../src/sent-files.js');
+const { claudeSent, sentBy, sentFiles } = await import('../src/sent-files.js');
 const { scratchDirs, scratchName } = await import('../src/scratch.js');
 
 const connect = async (opts) => {
@@ -34,6 +34,12 @@ test('send_file notes what a session of any CLI sends, and says what is not ther
   assert.deepEqual([got[0].path, got[0].caption], [pic, 'The map']);
   assert.deepEqual(await sentFiles('ccdeck-trip', null, got.at(-1).at), []); // only what came after
   assert.deepEqual(await sentFiles('ccdeck-other', null), []);
+  // Polymux's own list of them: a caption with a secret in it is masked.
+  await send({ files: [page], caption: 'password=correct-horse-battery' });
+  const own = await sentBy({ name: 'ccdeck-trip', kind: 'codex', dir: home }, got.at(-1).at);
+  assert.deepEqual(own.map((f) => f.path), [page]);
+  assert.ok(own[0].caption && !own[0].caption.includes('correct-horse'));
+  assert.deepEqual(await sentBy({ name: 'ccdeck-other', kind: 'claude', dir: home }), []);
   // Friday reads it; an outside chat can neither send nor read.
   const friday = await connect({ sessionControl: true });
   assert.ok((await tools(friday)).includes('get_sent_files') && !(await tools(friday)).includes('send_file'));

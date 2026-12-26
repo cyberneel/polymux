@@ -98,7 +98,7 @@ function toolNames(content) {
   if (!Array.isArray(content)) return [];
   return content.filter((p) => p && p.type === 'tool_use' && p.name).map((p) => p.name);
 }
-function isNoise(text) {
+export function isNoise(text) {
   return (
     /^\s*<(command-name|command-message|local-command|user-memory|system-reminder|bash-input|bash-stdout|bash-stderr)/.test(text) ||
     /^\s*Caveat: The messages below/.test(text) ||
