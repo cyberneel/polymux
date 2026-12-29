@@ -874,8 +874,8 @@ app.post('/oauth/token', async (req, reply) => {
   catch (err) { return reply.code(err.statusCode || 400).send({ error: err.message }); }
 });
 
-app.post('/mcp', async (req, reply) => {
-  if (!mcpAuthed(req)) return mcpUnauthorized(req, reply);
+// Friday sends files along with a message (20 MB of them, as base64). Checked before the body is read.
+app.post('/mcp', { bodyLimit: 32 << 20, onRequest: async (req, reply) => { if (!mcpAuthed(req)) return mcpUnauthorized(req, reply); } }, async (req, reply) => {
   const sid = req.headers['mcp-session-id'];
   const isInit = req.body && !Array.isArray(req.body) && req.body.method === 'initialize';
   let transport;
@@ -884,8 +884,10 @@ app.post('/mcp', async (req, reply) => {
     entry.seen = Date.now();
     transport = entry.transport;
   } else if (!sid && isInit) {
-    // Which Polymux session is calling, by its own say-so (a header its launch config sets).
-    const caller = /^[\w.-]{1,64}$/.test(req.headers['x-polymux-session'] || '') ? req.headers['x-polymux-session'] : '';
+    // Which Polymux session is calling, by its own say-so (a header its launch config sets). Not a
+    // connector's: a session gets notes and files from Friday that no outside chat does.
+    const own = [config.mcpToken, config.mcpTokenReadonly].some((t) => t && req.headers.authorization === `Bearer ${t}`);
+    const caller = own && /^[\w.-]{1,64}$/.test(req.headers['x-polymux-session'] || '') ? req.headers['x-polymux-session'] : '';
     const server = createMcpServer({ sessionControl: mcpIsStatic(req), caller });
     transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),

@@ -1,7 +1,7 @@
 // Files a session sent the user, so Friday can show them with the round they belong to. Any CLI sends
 // with polymux's send_file, noted here; Claude's own SendUserFile does the same, read off its transcript.
-import { open, readFile, mkdir, stat } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { open, readFile, writeFile, mkdir, stat, realpath } from 'node:fs/promises';
+import { dirname, extname, join, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
 import { writeAtomic } from './atomic.js';
 import { runsClaude } from './providers/index.js';
@@ -77,3 +77,41 @@ export async function sentBy(s, since = 0) {
   const transcript = runsClaude(s.kind) && isSessionId(id) ? await findTranscriptFile(id, s.dir) : null;
   return (await sentFiles(s.name, transcript, since)).map((f) => ({ ...f, caption: redact(f.caption) }));
 }
+
+// ---- the other way: a note or file from Friday, for a session ----
+// `f`: { name, text | base64 }. Saved for the user only, under its own name; a different file that
+// already has it stays (" (1)"), the same one is used again. Returns the path.
+export async function saveFile(dir, f) {
+  const name = String(f.name || '').replace(/[\x00-\x1f\x7f/\\"]+/g, ' ').replace(/^[\s.]+/, '').trim() || 'file';
+  const ext = [...extname(name)].slice(0, 16).join('');
+  const stem = Buffer.from(name.slice(0, name.length - extname(name).length)).subarray(0, 160).toString().replace(/\ufffd+$/, '');
+  const data = f.base64 === undefined ? Buffer.from(String(f.text ?? '')) : Buffer.from(f.base64, 'base64');
+  for (let i = 0; i < 1000; i++) {
+    const path = join(dir, `${stem}${i ? ` (${i})` : ''}${ext}`);
+    try { await writeFile(path, data, { flag: 'wx', mode: 0o600 }); return path; } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      if (await readFile(path).then((b) => b.equals(data), () => false)) return path;
+    }
+  }
+  throw new Error(`too many files named ${name}`);
+}
+
+// Files that go with a message to a session: in its folder's .polymux/uploads, where a file dropped on
+// a prompt goes too, and which git ignores. Returns the line that names them, '' for none.
+export async function withFiles(dir, files) {
+  if (!files?.length) return '';
+  const root = await realpath(dir), top = join(dir, '.polymux'), up = join(top, 'uploads'); // no such folder: say so, don't make it
+  await mkdir(up, { recursive: true });
+  // The folder is a repo anyone may have written: a link in it must not lead the files elsewhere.
+  if (!(await realpath(up)).startsWith(root + sep)) throw new Error(`${up} leads outside the session's folder`);
+  await writeFile(join(top, '.gitignore'), '*\n', { flag: 'wx' }).catch(() => {});
+  const paths = [];
+  let masked = false;
+  for (const f of files) {
+    const text = f.base64 === undefined ? redact(String(f.text ?? '')) : undefined;
+    masked ||= text !== undefined && text !== f.text;
+    paths.push(await saveFile(up, { ...f, text }));
+  }
+  return `\n\nAttached, saved for you to read: ${paths.map((p) => `"${p}"`).join(', ')}.${masked ? ` ${MASKED}` : ''}`;
+}
+export const MASKED = 'What looks like a password or key in it is replaced by [REDACTED].';

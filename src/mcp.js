@@ -4,7 +4,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { readFile, stat, mkdir } from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { execFile } from 'node:child_process';
@@ -24,8 +24,8 @@ import { switching } from './swap.js';
 import { listTabs, claimTab, releaseTab } from './browser.js';
 import { proactiveSet } from './origin.js';
 import { writeAtomic } from './atomic.js';
-import { sendFiles, sentBy } from './sent-files.js';
-import { scratchDirs } from './scratch.js';
+import { sendFiles, sentBy, saveFile, withFiles, MASKED } from './sent-files.js';
+import { scratchDirs, ownTmp, OWN_TMP } from './scratch.js';
 
 const exec = promisify(execFile);
 
@@ -75,7 +75,7 @@ async function resolveTranscriptId(arg) {
 
 // Reopen a past Claude Deep Session with its full conversation (resume_session, and a send to
 // one the deck closed). origin 'proactive' lets it close again once its work is done (slots.js).
-async function resumePast(session_id, prompt, origin) {
+async function resumePast(session_id, prompt, origin, files) {
   try {
     const id = await resolveTranscriptId(session_id);
     if (!id) return `ERROR: no Deep Session matches "${session_id}". Pass a sessionId from search_sessions / list_recent_sessions, or an exact title.`;
@@ -85,7 +85,8 @@ async function resumePast(session_id, prompt, origin) {
     const dir = await resolveSessionCwd(id);
     if (!dir) return `ERROR: can't tell which folder Deep Session ${id} ran in.`;
     const { title } = await transcriptMeta(await findTranscriptFile(id)).catch(() => ({}));
-    const seed = [await consumeNotesSeed(id), prompt].filter(Boolean).join('\n\n') || undefined;
+    if (files?.length) prompt = (prompt || '') + await withFiles(dir, files);
+    const seed = [await consumeNotesSeed(id), prompt].filter(Boolean).join('\n\n').trim() || undefined;
     if (queued().some((q) => q.resume === id)) return redact(`"${title || id}" is already waiting for a slot on this deck; it resumes by itself when one opens.`);
     const { name, queued: place } = await startOrQueue({ dir, title, resume: id, seed, origin });
     if (place) return redact(`Queued Deep Session ${name} ("${title || id}") in ${dir}: ${FULL(place)}`);
@@ -264,20 +265,35 @@ export async function setFridayLink(l) {
 }
 // How a session works with Friday. Also the server's instructions, which Claude and Codex show even
 // while the tools themselves are deferred; agy only reads the tool's description.
-const FRIDAY_HOW = "Friday is the user's assistant and knows their tasks, projects, notes, calendars, decisions and past work, and already follows this session's progress. When you need any of that, ask Friday with polymux's ask_friday instead of asking the user to repeat it. Use this ask_friday, not another Friday connector: it tells Friday which session is asking. A change Friday proposes waits for the user's approval in Friday: tell the user, don't retry. The outcome comes back as a note (pending_notes). When you make something the user should see (a picture, page, PDF, sheet or other document), send it with send_file: a path in your reply is text they can't open.";
+const FRIDAY_HOW = "Friday is the user's assistant and knows their tasks, projects, notes, calendars, decisions and past work, and already follows this session's progress. When you need any of that, get it with polymux's tools instead of asking the user to repeat it: get_from_friday for the text of a note, task or project or for a file (it comes back exactly as saved, at once), ask_friday for a question or a change. Never ask ask_friday to show or repeat a whole note: it would have to retype it. Use these, not another Friday connector: they tell Friday which session is asking. A change Friday proposes waits for the user's approval in Friday: tell the user, don't retry. The outcome comes back as a note (pending_notes). When you make something the user should see (a picture, page, PDF, sheet or other document), send it with send_file: a path in your reply is text they can't open.";
 
 // `caller` goes along so Friday knows a session is asking, and which one, not the user.
-async function askFriday(args, caller) {
+async function askFriday(args, caller, name = 'ask_friday') {
   try {
     const r = await fetch(fridayLink.url, {
       method: 'POST',
       headers: { authorization: `Bearer ${fridayLink.token}`, 'content-type': 'application/json', ...(caller && { 'x-polymux-session': caller }) },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'ask_friday', arguments: args } }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
       signal: AbortSignal.timeout(600_000), // a Friday turn can run for minutes
     });
     const j = r.ok ? await r.json() : {};
     return j.result || text(`Friday couldn't answer (${j.error?.message || `HTTP ${r.status}`}).`);
   } catch (e) { return text(`Friday is unreachable: ${e.message}`); }
+}
+
+// A note or file Friday holds, for the session `caller`: { name, title, text | base64 }. Short text goes in the
+// answer, anything else in a file in the session's own temporary folder, so it costs nothing until it's read.
+const INLINE = 4000; // characters, about a thousand tokens
+async function keepItem(item, caller) {
+  const t = item.base64 === undefined ? redact(String(item.text ?? '')) : null;
+  const masked = t !== null && t !== item.text ? `\n\n${MASKED}` : '';
+  if (t !== null && t.length <= INLINE) return `${item.title}\n\n${t}${masked}`;
+  const me = (await liveSessions()).find((x) => x.name === caller);
+  let dir = me && !OWN_TMP.has(me.kind) && scratchDirs(me).find((d) => existsSync(d));
+  dir ||= me && ownTmp(me.name);
+  if (!dir) return t === null ? `ERROR: there is no folder for this session to save ${item.title} in.` : `${item.title}\n\n${t}${masked}`;
+  const path = await saveFile(dir, { ...item, text: t });
+  return `${item.title}: saved, exactly as Friday has it, to "${path}"${t === null ? '' : ` (${t.length.toLocaleString('en-US')} characters)`}. Read it there.${masked}`;
 }
 
 // `caller`: the Polymux session (tmux name) on the other end, '' for an outside chat or Friday.
@@ -286,6 +302,9 @@ export function createMcpServer({ sessionControl = false, caller = '' } = {}) {
   // Codex and Gemini sessions, only for the owner: Friday sets `owner` from the turn (a Slack or group turn gets
   // none), and no other chat or session has the argument.
   const OWNER = sessionControl && { owner: z.boolean().optional().describe('Leave it out: Friday sets it itself.') };
+  // Friday's server fills this in from what its model named, so a note is never typed out for a session.
+  const FILES = { files: z.array(z.object({ name: z.string().min(1).max(300), text: z.string().optional(), base64: z.string().optional() })).max(10).optional()
+    .describe('Files to go with it, each { name, text } or { name, base64 }. They are saved in the session\'s folder (.polymux/uploads) and their paths added to the message.') };
   const server = new McpServer({ name: 'polymux', version: '1.0.0' }, friday && caller ? { instructions: FRIDAY_HOW } : {});
 
   server.registerTool('search_sessions', {
@@ -460,12 +479,21 @@ export function createMcpServer({ sessionControl = false, caller = '' } = {}) {
   if (friday) {
     server.registerTool('ask_friday', {
       title: 'Ask Friday',
-      description: "Ask Friday, the user's assistant, about their tasks, projects, notes, calendars or past work, or have it change something there. The user's own notes and tasks (indrajaal) live here: \"make a note in Friday\" or \"in indrajaal\" means ask_friday with the note's full content. Pass the request close to verbatim; pass conversationId from the reply to continue that thread. " + FRIDAY_HOW,
+      description: "Ask Friday, the user's assistant, about their tasks, projects, notes, calendars or past work, or have it change something there. For the full text of a note, task or project, or a file, use get_from_friday instead. The user's own notes and tasks (indrajaal) live here: \"make a note in Friday\" or \"in indrajaal\" means ask_friday with the note's full content. Pass the request close to verbatim; pass conversationId from the reply to continue that thread. " + FRIDAY_HOW,
       inputSchema: {
         message: z.string().min(1).describe('What to ask or tell Friday'),
         conversationId: z.string().optional().describe('Continue an existing Friday conversation'),
       },
     }, (args) => askFriday(args, caller));
+    if (caller) server.registerTool('get_from_friday', {
+      title: 'Get a note, task, project or file from Friday',
+      description: "Get the full text of one of the user's notes, tasks (with its comments) or projects, or a file from your own Friday thread, exactly as it is saved. Use it whenever you want the content itself; ask_friday is for questions and changes. Read only. Short text comes back here, longer text and files are saved in your temporary folder and you get the path. If several have that title you get the list: call again with an id.",
+      inputSchema: { what: z.string().min(1).max(300).describe('An id (note-45, task-12, proj-3), or the title of a note, task or project, or the name of a file in your Friday thread.') },
+    }, async ({ what }) => {
+      const r = await askFriday({ what }, caller, 'get_from_friday');
+      if (!r.item) return r;
+      try { return text(await keepItem(r.item, caller)); } catch (e) { return text(`ERROR: could not save it: ${e.message}`); }
+    });
     // Claude has SendUserFile for this, and Friday reads both (get_sent_files); Codex and agy have only this one.
     if (caller) server.registerTool('send_file', {
       title: 'Send the user a file',
@@ -494,8 +522,9 @@ export function createMcpServer({ sessionControl = false, caller = '' } = {}) {
         prompt: z.string().min(1).describe('The task + context to type into the CLI after it boots.'),
         title: z.string().optional().describe('Short Deep Session title; defaults to the folder name.'),
         kind: z.enum(PROVIDER_KINDS).optional().describe(`Which CLI runs the session (default ${DEFAULT_KIND}).`),
+        ...FILES,
       },
-    }, async ({ dir, prompt, title, kind }) => {
+    }, async ({ dir, prompt, title, kind, files }) => {
       try {
         // Relative (or ~/) paths land under the first root — callers (Friday in a
         // microVM) don't know this host's layout, and resolve() against our cwd
@@ -509,7 +538,8 @@ export function createMcpServer({ sessionControl = false, caller = '' } = {}) {
         // Asked-for CLI not installed here → run the default rather than fail the hand-off.
         let note = '';
         if (kind && !(await providerAvailable(kind))) { note = ` (${getProvider(kind).label} isn't installed on this deck)`; kind = DEFAULT_KIND; }
-        const { name, queued: place } = await startOrQueue({ dir: abs, title, seed: prompt, origin: 'proactive', kind });
+        const seed = prompt + await withFiles(abs, files);
+        const { name, queued: place } = await startOrQueue({ dir: abs, title, seed, origin: 'proactive', kind });
         if (place) return text(redact(`Queued Deep Session ${name} in ${abs}${note}: ${FULL(place)}`));
         // Say what really happened to the brief, so the caller never reports an idle session as working.
         const seeded = await seedResult(name, 45000);
@@ -528,8 +558,9 @@ export function createMcpServer({ sessionControl = false, caller = '' } = {}) {
       inputSchema: {
         session_id: z.string().describe('A sessionId (from search_sessions / list_recent_sessions) or the Deep Session title.'),
         prompt: z.string().optional().describe('Optional instruction to type into it once it has resumed.'),
+        ...FILES,
       },
-    }, async ({ session_id, prompt }) => text(await resumePast(session_id, prompt)));
+    }, async ({ session_id, prompt, files }) => text(await resumePast(session_id, prompt, undefined, files)));
 
     // "Start it in my sds folder" — the caller (Friday) runs elsewhere (a microVM on hosted),
     // so only THIS host can say which folders exist here. Searches folder NAMES under the
@@ -565,20 +596,21 @@ export function createMcpServer({ sessionControl = false, caller = '' } = {}) {
       inputSchema: {
         session_id: z.string().describe("A Claude session id OR the Deep Session's title (as shown in Polymux)."),
         text: z.string().min(1).describe('The text to send; it is submitted with Enter.'),
+        ...FILES,
       },
-    }, async ({ session_id, text: line }) => {
+    }, async ({ session_id, text: line, files }) => {
       const sessions = await liveSessions();
       const val = String(session_id || '').trim();
       const s = isSessionId(val)
         ? sessions.find((x) => x.liveSessionId === val || x.resumedFrom === val)
         : pickByTitle(sessions, (x) => x.title, val);
       // Not running: a past one (the deck closes Friday's once done) resumes with the line as its prompt.
-      if (!s && await resolveTranscriptId(val)) return text(await resumePast(val, line, 'proactive'));
+      if (!s && await resolveTranscriptId(val)) return text(await resumePast(val, line, 'proactive', files));
       if (!s) return text(`ERROR: no Deep Session matches "${session_id}". Live now: ${liveHint(sessions)}. Pass one of those ids or an exact title.`);
       // Only the instruction was delivered — callers narrated "Sent to X" as the task being done.
       const who = `"${s.title || s.name}"`;
       try {
-        const r = await relayText(s.name, line, waitState(s));
+        const r = await relayText(s.name, line + await withFiles(s.dir, files), waitState(s));
         const list = () => r.opts.map((o) => `${o.n}. ${o.label}`).join(' · ');
         if (r.stuck) return text(redact(`ERROR: ${who} is showing a question picker that didn't close, so nothing was sent. Options: ${list()}. The user needs to answer it in Polymux.`));
         if (r.opts) return text(redact(`ERROR: ${who} is waiting on a choice only the user can make, so nothing was sent: ${list()}. Ask the user to answer it in Polymux.`));

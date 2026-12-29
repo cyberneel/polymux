@@ -354,6 +354,7 @@ clients can work with your sessions. Three auth paths, three privilege levels:
 - `get_session_context` — read a session as an AI `summary` (cached per latest message) or the tail of its `transcript`.
 - `save_session_summary` — leave a handoff note on a session's lineage (surfaces on next open/resume).
 - `pending_notes` — the notes waiting on a session that it hasn't received yet.
+- `get_from_friday` — the full text of a note, task or project, or a file from the session's own Friday thread, exactly as saved and without a Friday turn (only inside a session, when Friday is linked). Long text and files are saved in the session's temporary folder; what looks like a password or key is masked.
 - `send_file` — show the user files the session made, in Friday, with its report (only inside a session, when Friday is linked). Claude Code's own `SendUserFile` counts as the same.
 - `browser_tabs` / `browser_claim` / `browser_release` — the shared-browser lock registry (only when `POLYMUX_SESSION_BROWSER=on`): see every tab and who holds it, claim the tab you're driving, release it. Lets many sessions (and Friday) share one logged-in browser without colliding.
 
@@ -363,6 +364,7 @@ clients can work with your sessions. Three auth paths, three privilege levels:
 - `create_session` — launch a new session in a directory (relative paths land under a root; auto-created), optionally picking the CLI.
 - `resume_session` — reopen a past Claude session with its full conversation in its original folder, delivering its pending notes; optionally type a prompt once it's back.
 - `send_to_session` — type a line into a running session.
+- `create_session`, `resume_session` and `send_to_session` also take `files` (`{ name, text }` or `{ name, base64 }`): they are saved in the session's folder under `.polymux/uploads` and their paths added to the message.
 - `apply_notes` — deliver a running session's pending notes now instead of on next resume.
 - `peek_session` — the live terminal screen of an active session (what it's doing right now).
 - `get_sent_files` — the files a session sent the user since a given time, from any CLI.
