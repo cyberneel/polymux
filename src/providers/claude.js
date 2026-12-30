@@ -9,6 +9,8 @@ import { homedir } from 'node:os';
 import { config } from '../config.js';
 import { enabled as turnTelemetry, hookCurl } from '../turn-telemetry.js';
 
+// Written once Friday has linked itself (mcp.js).
+const FRIDAY_LINK = join(homedir(), '.claude', 'cc-deck', 'friday-link.json');
 const RESUME_ID_RE = /^[0-9a-fA-F-]{36}$/;
 const TURN_HOOKS_PATH = join(homedir(), '.claude', 'cc-deck', 'turn-hooks.json');
 const SESSION_MCP_PATH = join(homedir(), '.claude', 'cc-deck', 'session-mcp.json');
@@ -89,7 +91,12 @@ export const claude = {
       const hook = (out) => [{ hooks: [{ type: 'command', command: hookCurl(this.kind, '', out) }] }];
       const hooks = { UserPromptSubmit: hook(true), ...(turnTelemetry() && { Stop: hook(false) }) };
       const file = this.kind === 'claude' ? TURN_HOOKS_PATH : TURN_HOOKS_PATH.replace('turn-hooks', `turn-hooks-${this.kind}`);
-      try { await ensureDir(); await writeAtomic(file, JSON.stringify({ hooks })); flags += ` --settings ${file}`; } catch { /* skip the hooks */ }
+      // Friday is asked through Polymux's own tools only: they say which session is asking, so the
+      // answer stays out of the chat. The person's claude.ai Friday connector does the same job
+      // without that, so sessions don't see it. Not linked, or no Polymux tools: it stays.
+      const oneFriday = flags.includes(SESSION_MCP_PATH) && existsSync(FRIDAY_LINK);
+      const settings = { hooks, ...(oneFriday && { permissions: { deny: ['mcp__claude_ai_Friday*'] } }) };
+      try { await ensureDir(); await writeAtomic(file, JSON.stringify(settings)); flags += ` --settings ${file}`; } catch { /* skip the hooks */ }
     }
     if (nudges.length) {
       const nudge = nudges.join(' ').replace(/'/g, "'\\''"); // shell-safe single quotes

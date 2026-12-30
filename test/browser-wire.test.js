@@ -22,6 +22,19 @@ test('browser wiring: the installed chrome tool runs without npx, a bare box kee
   assert.equal(args.at(-2), '--browser-url');
 });
 
+test('a Claude session loses the claude.ai Friday connector only when it has Polymux\'s own Friday tools', async () => {
+  const dir = join(process.env.HOME, '.claude', 'cc-deck');
+  const deny = async () => { await claude.wireFlags(); return JSON.parse(readFileSync(join(dir, 'turn-hooks.json'), 'utf8')).permissions?.deny; };
+  const was = { sessionMcp: config.sessionMcp, mcpTokenReadonly: config.mcpTokenReadonly };
+  Object.assign(config, { sessionMcp: true, mcpTokenReadonly: 'test' });
+  assert.equal(await deny(), undefined); // Friday not linked
+  writeFileSync(join(dir, 'friday-link.json'), '{}');
+  assert.deepEqual(await deny(), ['mcp__claude_ai_Friday*']);
+  config.sessionMcp = false;
+  assert.equal(await deny(), undefined);
+  Object.assign(config, was);
+});
+
 test('a Codex that will not start does not hold up its session, and gets no hooks', { timeout: 20_000 }, async () => {
   config.codexCommand = 'false';
   assert.ok(!(await codex.wireFlags()).includes('hooks.'));
